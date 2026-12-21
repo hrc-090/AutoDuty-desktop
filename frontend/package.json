@@ -4,14 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build"
+    "build": "vite build",
+    "test:ui": "node test/ui.cjs"
   },
   "dependencies": {
-    "vue": "^3.5.32"
+    "vue": "^3.5.32",
+    "winuionweb": "2026.1216.2"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.6",
     "less": "^4.9.1",
+    "playwright": "1.66.1",
     "vite": "^8.0.8"
   }
 }

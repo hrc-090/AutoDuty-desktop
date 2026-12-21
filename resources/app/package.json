@@ -1,12 +1,51 @@
 {
   "name": "autoduty",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "值日安排自动化管理系统",
   "main": "main.js",
   "dependencies": {
     "electron-store": "^8.2.0",
-    "xlsx": "^0.18.5",
+    "node-fetch": "^2.7.0",
     "pinyin-pro": "^3.24.2",
-    "node-fetch": "^2.7.0"
+    "xlsx": "^0.18.5"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.cjs",
+    "dist:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "productName": "AutoDuty",
+  "devDependencies": {
+    "electron": "37.10.3",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "com.hrc090.autoduty",
+    "productName": "AutoDuty",
+    "asar": true,
+    "directories": {
+      "output": "../../release"
+    },
+    "files": [
+      "dist/**/*",
+      "src/*.png",
+      "main.js",
+      "preload.js",
+      "duty-core.js",
+      "dates.js",
+      "notifications.js",
+      "tables.js",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "src/icon-256.png"
+    },
+    "nsis": {
+      "artifactName": "AutoDuty-Setup-${version}.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   }
 }

@@ -4,7 +4,8 @@
       Title="AutoDuty"
       Subtitle="值日提醒"
       PreferredHeightOption="Tall"
-      :IconSource="{ Glyph: '\uE816' }">
+      :IconSource="{ Glyph: '\uE816' }"
+    >
     </TitleBar>
 
     <NavigationView
@@ -14,8 +15,9 @@
       :IsPaneToggleButtonVisible="false"
       PaneTitle="AutoDuty"
       PaneDisplayMode="Left"
-      :OpenPaneLength="216"
-      @ItemInvoked="onItemInvoked">
+      :OpenPaneLength="170"
+      IsBackButtonVisible="Collapsed"
+    >
       <main class="ad-content">
         <component :is="currentComponent" />
       </main>
@@ -23,19 +25,19 @@
 
     <Teleport to="body">
       <Transition name="ad-toast">
-        <div v-if="toastState.visible" class="ad-toast">{{ toastState.text }}</div>
+        <div v-if="toastState.visible" class="ad-toast" role="status">{{ toastState.text }}</div>
       </Transition>
     </Teleport>
   </div>
 </template>
 
 <script setup>
-import { ref, shallowRef, onMounted, onBeforeUnmount } from 'vue';
-import TitleBar from '@winui/components/TitleBar.vue';
-import NavigationView from '@winui/components/NavigationView.vue';
+import { TitleBar, NavigationView } from 'winuionweb';
+import { ref, computed, onMounted } from 'vue';
 import DutyHomePage from './pages/DutyHomePage.vue';
 import DutyTablePage from './pages/DutyTablePage.vue';
 import AliasTablePage from './pages/AliasTablePage.vue';
+import HistoryPage from './pages/HistoryPage.vue';
 import SettingsPage from './pages/SettingsPage.vue';
 import { autodutyApi as api } from './useAutoduty';
 import { toastState, showToast } from './toast';
@@ -45,6 +47,7 @@ const navMenuItems = [
   { Tag: 'home', Icon: '\uE80F', Content: '首页' },
   { Tag: 'duty', Icon: '\uE8FD', Content: '值日表' },
   { Tag: 'alias', Icon: '\uE8D2', Content: '别名表' },
+  { Tag: 'history', Icon: '\uE81C', Content: '发送记录' },
   // Tag 不能用 'settings'：组件 resolveSelectedValue 会把 Tag==='settings' 的对象
   // 直接解析为内置设置项（字符串 'settings'），导致受控选中链路拿不到 nvi-N 值，
   // itemRefs 查找失败、蓝条指示器不移动。改用非保留值 'prefs'。
@@ -55,65 +58,20 @@ const pages = {
   home: DutyHomePage,
   duty: DutyTablePage,
   alias: AliasTablePage,
+  history: HistoryPage,
   prefs: SettingsPage,
 };
 
-const current = ref('home');
-const currentComponent = shallowRef(pages.home);
-// SelectedItem 必须对象受控：组件 emit update:SelectedItem 会回传原始菜单项对象
-// （引用与 flattened item.source 一致），内部 resolveSelectedValue 才能解析出
-// nvi-N 值并移动蓝条指示器；字符串受控会收到 Tag 字符串导致指示器失配
 const selectedNav = ref(navMenuItems[0]);
-
-function switchPage(tag) {
-  if (tag && pages[tag]) {
-    current.value = tag;
-    currentComponent.value = pages[tag];
-  }
-}
-
-function onItemInvoked(evt) {
-  // NavigationView 的 ItemInvoked payload：{ InvokedItem, InvokedItemContainer, ... }
-  // InvokedItemContainer 是原始菜单项（source），Tag 字段为大写 Tag / Value / Name / value
-  const src = evt?.InvokedItemContainer;
-  const tag = src?.Tag ?? src?.tag ?? src?.Value ?? src?.value;
-  switchPage(tag);
-}
-
-// ---- 触屏兜底：某些触屏环境 NavigationView 的 click 合成可能失效，----
-// ---- 用 pointerdown/up + 位移判定模拟点击，拖动滚动不算点击 ----
-let navPointerDown = null;
-function onNavPointerDown(e) {
-  navPointerDown = { x: e.clientX, y: e.clientY };
-}
-function onNavPointerUp(e) {
-  if (!navPointerDown) return;
-  const dx = e.clientX - navPointerDown.x;
-  const dy = e.clientY - navPointerDown.y;
-  navPointerDown = null;
-  if (Math.abs(dx) > 10 || Math.abs(dy) > 10) return; // 滚动/拖动，忽略
-  const el = e.target && typeof e.target.closest === 'function'
-    ? e.target.closest('.win-nav-item')
-    : null;
-  if (!el) return;
-  // 触屏下 click 可能不被浏览器合成：手动分发 click，让 NavigationView
-  // 内部完整链路（选中态 + 蓝条指示 + ItemInvoked）全部走正常逻辑
-  el.click();
-}
+const currentComponent = computed(() => pages[selectedNav.value?.Tag] || pages.home);
 
 onMounted(() => {
-  document.addEventListener('pointerdown', onNavPointerDown, true);
-  document.addEventListener('pointerup', onNavPointerUp, true);
   // 统一监听一次值日执行结果，写入共享状态 + Toast
   if (api && typeof api.onDutyResult === 'function') {
     api.onDutyResult((result) => {
-      const msg = result?.success
-        ? `✅ ${result.message}`
-        : `❌ ${result?.message ?? '执行失败'}`;
-      homeState.last = msg;
-      homeState.executing = false;
+      const msg = result?.success ? `✅ ${result.message}` : `❌ ${result?.message ?? '执行失败'}`;
       homeState.tick += 1;
-      showToast(msg, 4000);
+      showToast(result.targetDate + ' · ' + msg, 4000);
     });
   }
   if (api && typeof api.onUpdateAvailable === 'function') {
@@ -123,11 +81,6 @@ onMounted(() => {
       }
     });
   }
-});
-
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onNavPointerDown, true);
-  document.removeEventListener('pointerup', onNavPointerUp, true);
 });
 </script>
 
@@ -150,9 +103,9 @@ onBeforeUnmount(() => {
   height: auto;
 }
 
-/* 内容区从 48px 标题栏下方开始，避免页面顶部工具栏（右上方按钮）被原生窗口管理按钮遮挡 */
+/* 标题栏已经占用布局高度，无须再预留一行。 */
 :deep(.win-nav-content-inner) {
-  padding-top: 48px !important;
+  padding-top: 0 !important;
 }
 
 /* 标题栏右侧预留约 138px 给原生窗口管理按钮（env(titlebar-area-width) 不可用时的兜底） */
@@ -167,8 +120,9 @@ onBeforeUnmount(() => {
 }
 
 .ad-toast {
+  pointer-events: none;
   position: fixed;
-  top: 56px;
+  bottom: 16px;
   right: 16px;
   z-index: 9999;
   max-width: 360px;
@@ -186,7 +140,9 @@ onBeforeUnmount(() => {
 
 .ad-toast-enter-active,
 .ad-toast-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
 }
 
 .ad-toast-enter-from,

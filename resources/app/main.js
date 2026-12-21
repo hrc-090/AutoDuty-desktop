@@ -26,7 +26,7 @@ function handleProtocolUrl(url) {
   const parsed = new URL(url);
   // duty://send → 执行值日通知
   if (parsed.hostname === 'send') {
-    executeDuty();
+    executeDuty('协议');
   }
   // duty://show → 显示主界面
   else if (parsed.hostname === 'show') {
@@ -110,12 +110,9 @@ function migrateLegacyData(dir) {
 
 // ==================== 数据目录文件监听（外部修改自动同步） ====================
 // 用户直接修改 data 目录下的 值日表.xlsx / aliases.xlsx（如 Excel/WPS）后，
-// 通知渲染进程刷新对应表格；应用自身保存（duty-core notifySelfWrite）写入被忽略。
-let lastSelfWrite = 0;
+// 通知渲染进程刷新对应表格；渲染端按文件版本忽略自身写入。
 let tableWatcher = null;
 let syncTimer = null;
-
-dutyCore.setOnSelfWrite(() => { lastSelfWrite = Date.now(); });
 
 function setupTableWatcher() {
   const dir = getDataDir();
@@ -128,10 +125,9 @@ function setupTableWatcher() {
     tableWatcher = fs.watch(dir, { persistent: false }, (eventType, filename) => {
       const name = String(filename || '');
       if (name !== '值日表.xlsx' && name !== 'aliases.xlsx') return;
-      if (Date.now() - lastSelfWrite < 1500) return;
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isCrashed()) {
           mainWindow.webContents.send('duty:externalChange', {});
         }
       }, 800);
@@ -273,7 +269,7 @@ function createTray() {
   const contextMenu = Menu.buildFromTemplate([
     { label: '显示主界面', click: () => { mainWindow.show(); mainWindow.focus(); } },
     { type: 'separator' },
-    { label: '立即执行', click: () => executeDuty() },
+    { label: '立即执行', click: () => executeDuty('托盘') },
     { type: 'separator' },
     { label: '退出', click: () => { app.quitting = true; app.quit(); } },
   ]);
@@ -285,38 +281,12 @@ function createTray() {
 
 // ==================== 核心执行 ====================
 
-async function executeDuty(template) {
-  const apiUrl = store.get('apiUrl');
-  const switchHour = store.get('switchHour', 18);
-  const tpl = template ?? store.get('dutyTemplate', '');
-  const dataDir = getDataDir();
-
-  if (!apiUrl) {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('duty:result', {
-        success: false,
-        message: '未配置 API 地址，请先在设置中填写',
-        targetDate: dutyCore.getTargetDate(switchHour),
-      });
-    }
-    return;
+const { execute: executeDuty, history } = require('./notifications').createNotifications(
+  store, getDataDir, entry => {
+    const web = mainWindow?.webContents;
+    if (web && !web.isDestroyed() && !web.isCrashed()) web.send('duty:result', entry);
   }
-
-  try {
-    const result = await dutyCore.runDuty(dataDir, switchHour, apiUrl, tpl);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('duty:result', result);
-    }
-  } catch (err) {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('duty:result', {
-        success: false,
-        message: '执行出错：' + err.message,
-        targetDate: dutyCore.getTargetDate(switchHour),
-      });
-    }
-  }
-}
+);
 
 // ==================== 定时调度 ====================
 
@@ -338,7 +308,7 @@ function startSchedule() {
 
   scheduleTimer = setTimeout(function tick() {
     if (store.get('autoNotify', true) && store.get('apiUrl')) {
-      executeDuty();
+      executeDuty('定时');
     }
     scheduleTimer = setTimeout(tick, nextRunDelay());
   }, nextRunDelay());
@@ -383,7 +353,7 @@ ipcMain.handle('config:set', (_, config) => {
       : 'system';
   }
   if (config.dutyTemplate !== undefined) store.set('dutyTemplate', config.dutyTemplate);
-  startSchedule();
+  if (config.switchHour !== undefined || config.autoNotify !== undefined) startSchedule();
   return true;
 });
 
@@ -955,143 +925,29 @@ function autoCheckUpdate() {
   }, 4000);
 }
 
-ipcMain.handle('duty:execute', (_, template) => executeDuty(template));
-
-ipcMain.handle('duty:preview', (_, template) => {
+ipcMain.handle('duty:execute', (_, options) => executeDuty('手动', options));
+ipcMain.handle('duty:history', () => history());
+ipcMain.handle('duty:preview', (_, manualDate, template) => {
   const switchHour = store.get('switchHour', 18);
-  const dataDir = getDataDir();
-  dutyCore.ensureDataFiles(dataDir);
-  const dutyPath = path.join(dataDir, '值日表.xlsx');
-  const targetDate = dutyCore.getTargetDate(switchHour);
-  const tpl = template ?? store.get('dutyTemplate', '');
-  const dutyText = dutyCore.getDutyForDate(dutyPath, targetDate, tpl);
-  return { targetDate, dutyText, switchHour };
+  return dutyCore.previewDuty(getDataDir(), switchHour, template ?? store.get('dutyTemplate', ''), manualDate);
 });
 
-// 按指定日期预览（不依赖切换时间）
-ipcMain.handle('duty:previewDate', (_, dateStr, template) => {
-  const dataDir = getDataDir();
-  dutyCore.ensureDataFiles(dataDir);
-  const dutyPath = path.join(dataDir, '值日表.xlsx');
-  const tpl = template ?? store.get('dutyTemplate', '');
-  const dutyText = dutyCore.getDutyForDate(dutyPath, dateStr, tpl);
-  return { targetDate: dateStr, dutyText };
-});
-
-ipcMain.handle('duty:getAll', () => {
-  const dataDir = getDataDir();
-  const dutyPath = path.join(dataDir, '值日表.xlsx');
-  return dutyCore.readDutyTable(dutyPath);
-});
-
-ipcMain.handle('duty:save', (_, data) => {
+const { readTable, editTable } = require('./tables');
+ipcMain.handle('table:get', (_, name) => readTable(dutyCore.ensureDataFiles(getDataDir()), name));
+ipcMain.handle('table:edit', async (_, name, action, version, data) => {
   try {
-    const dataDir = getDataDir();
-    const dutyPath = path.join(dataDir, '值日表.xlsx');
-    dutyCore.writeDutyTable(dutyPath, data);
-    return { success: true };
-  } catch (err) {
-    return { success: false, message: err.message || String(err) };
-  }
-});
-
-// 导入外部 xlsx 文件为值日表
-ipcMain.handle('duty:import', async () => {
-  let result;
-  try {
-    // mainWindow 可能已销毁/不可用，此时用无父窗口的对话框兜底
-    result = await dialog.showOpenDialog(
-      mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
-      {
-        title: '选择值日表文件',
-        filters: [
-          { name: 'Excel 文件', extensions: ['xlsx', 'xls'] },
-          { name: '所有文件', extensions: ['*'] },
-        ],
+    if (action === 'import') {
+      const choice = await dialog.showOpenDialog(mainWindow, {
+        title: name === 'alias' ? '选择别名表文件' : '选择值日表文件',
+        filters: [{ name: 'Excel 文件', extensions: ['xlsx', 'xls'] }],
         properties: ['openFile'],
-      }
-    );
-  } catch (err) {
-    return { success: false, message: '无法打开文件选择框：' + err.message };
-  }
-
-  if (result.canceled || result.filePaths.length === 0) {
-    return { success: false, message: '已取消' };
-  }
-
-  const srcPath = result.filePaths[0];
-  const dataDir = getDataDir();
-  dutyCore.ensureDataFiles(dataDir);
-  const destPath = path.join(dataDir, '值日表.xlsx');
-
-  try {
-    const importResult = dutyCore.importDutyTable(srcPath, destPath);
-    return importResult;
-  } catch (err) {
-    return { success: false, message: '导入失败：' + err.message };
-  }
-});
-
-// 导入外部 xlsx 文件为别名表
-ipcMain.handle('alias:import', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, {
-    title: '选择别名表文件',
-    filters: [
-      { name: 'Excel 文件', extensions: ['xlsx', 'xls'] },
-      { name: '所有文件', extensions: ['*'] },
-    ],
-    properties: ['openFile'],
-  });
-
-  if (result.canceled || result.filePaths.length === 0) {
-    return { success: false, message: '已取消' };
-  }
-
-  const srcPath = result.filePaths[0];
-  const dataDir = getDataDir();
-  dutyCore.ensureDataFiles(dataDir);
-  const destPath = path.join(dataDir, 'aliases.xlsx');
-
-  try {
-    const importResult = dutyCore.importAliasTable(srcPath, destPath);
-    return importResult;
-  } catch (err) {
-    return { success: false, message: '导入失败：' + err.message };
-  }
-});
-
-ipcMain.handle('alias:getAll', () => {
-  const dataDir = getDataDir();
-  const aliasPath = path.join(dataDir, 'aliases.xlsx');
-  return dutyCore.readAliasTable(aliasPath);
-});
-
-ipcMain.handle('alias:save', (_, entries) => {
-  try {
-    const dataDir = getDataDir();
-    const aliasPath = path.join(dataDir, 'aliases.xlsx');
-    dutyCore.writeAliasTable(aliasPath, entries);
-    return { success: true };
-  } catch (err) {
-    return { success: false, message: err.message || String(err) };
-  }
-});
-
-ipcMain.handle('duty:fillNames', () => {
-  const dataDir = getDataDir();
-  const { dutyPath, aliasPath } = dutyCore.ensureDataFiles(dataDir);
-  const aliasDict = dutyCore.loadAliases(aliasPath);
-  return dutyCore.fillDutyWithRealNames(dutyPath, aliasDict);
-});
-
-// 批量分配日期（按交接日自动续排，无起止日期）
-ipcMain.handle('duty:assignDates', (_, { weekdays }) => {
-  const dataDir = getDataDir();
-  const dutyPath = path.join(dataDir, '值日表.xlsx');
-  try {
-    return dutyCore.assignDates(dutyPath, weekdays);
-  } catch (e) {
-    return { assigned: 0, message: '分配失败：' + (e?.message || e) };
+      });
+      if (choice.canceled || !choice.filePaths.length) return { success: false, canceled:true };
+      data = { file: choice.filePaths[0] };
+    }
+    return editTable(dutyCore.ensureDataFiles(getDataDir()), name, action, version, data);
+  } catch (error) {
+    return { success:false, message:error.code === 'EBUSY' ? '文件被占用，请关闭 Excel 后重试' : error.message };
   }
 });
 

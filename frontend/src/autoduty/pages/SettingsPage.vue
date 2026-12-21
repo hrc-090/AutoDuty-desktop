@@ -3,7 +3,7 @@
     <div class="ad-page">
       <TextBlock class="ad-page-title" Text="设置" FontSize="24" FontWeight="600" />
 
-      <Border class="ad-card">
+      <div class="ad-card">
         <TextBlock class="ad-section-title" Text="通知设置" FontSize="16" FontWeight="600" />
 
         <div class="ad-field">
@@ -18,9 +18,9 @@
         </div>
 
         <ToggleSwitch Header="定时自动发送通知" :IsOn="settings.autoNotify" @update:IsOn="settings.autoNotify = $event" />
-      </Border>
+      </div>
 
-      <Border class="ad-card">
+      <div class="ad-card">
         <TextBlock class="ad-section-title" Text="系统设置" FontSize="16" FontWeight="600" />
 
         <ToggleSwitch Header="开机自启动" :IsOn="settings.autoStart" @update:IsOn="settings.autoStart = $event" />
@@ -35,9 +35,9 @@
             <option value="dark">深色</option>
           </select>
         </div>
-      </Border>
+      </div>
 
-      <Border class="ad-card">
+      <div class="ad-card">
         <TextBlock class="ad-section-title" Text="软件更新" FontSize="16" FontWeight="600" />
 
         <TextBlock class="ad-hint" Text="更新源：GitHub Releases（hrc-090/AutoDuty-desktop）" FontSize="12" />
@@ -84,7 +84,7 @@
             <Button Style="DefaultButtonStyle" Content="取消下载" @Click="onCancelDownload" />
           </div>
         </div>
-      </Border>
+      </div>
 
       <Button Style="AccentButtonStyle" Content="保存设置" @Click="onSave" />
     </div>
@@ -92,14 +92,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
-import ScrollViewer from '@winui/components/ScrollViewer.vue';
-import TextBlock from '@winui/components/TextBlock.vue';
-import Border from '@winui/components/Border.vue';
-import Button from '@winui/components/Button.vue';
-import ProgressBar from '@winui/components/ProgressBar.vue';
-import ToggleSwitch from '@winui/components/ToggleSwitch.vue';
-import TextBox from '@winui/components/TextBox.vue';
+import { ScrollViewer, TextBlock, Button, ProgressBar, ToggleSwitch, TextBox } from 'winuionweb';
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { useAutoduty } from '../useAutoduty';
 import { showToast } from '../toast';
 import { applyTheme } from '../theme';
@@ -185,6 +179,10 @@ async function loadProxyList() {
 
 async function onSave() {
   if (!api) return;
+  if (!Number.isInteger(settings.switchHour) || settings.switchHour < 0 || settings.switchHour > 23) {
+    showToast('请输入 0 到 23 之间的整点小时');
+    return;
+  }
   await api.setConfig({
     apiUrl: settings.apiUrl.trim(),
     switchHour: parseInt(settings.switchHour, 10),
@@ -295,11 +293,13 @@ function renderUpdateResult(r) {
   }
 }
 
+let unsubscribe;
 onMounted(() => {
   loadSettings();
   loadProxyList();
-  if (api?.onUpdateProgress) api.onUpdateProgress(onUpdateProgress);
+  unsubscribe = api?.onUpdateProgress?.(onUpdateProgress);
 });
+onBeforeUnmount(() => unsubscribe?.());
 </script>
 
 <style scoped>

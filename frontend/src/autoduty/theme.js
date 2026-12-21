@@ -1,6 +1,6 @@
 // 主题控制：'system' | 'light' | 'dark'
 // WinUIonWeb 的 token 定义在 html.theme-light / html.theme-dark 两个类上，
-// 见 @winui/styles/theme.css。system 模式监听 prefers-color-scheme；
+// 见 winuionweb/style.css。system 模式监听 prefers-color-scheme；
 // 该媒体查询会跟随主进程 nativeTheme.themeSource（设置页切换主题后主进程同步更新）。
 let mq = null;
 let current = 'system';

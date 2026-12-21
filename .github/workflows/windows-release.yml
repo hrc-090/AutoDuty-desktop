@@ -1,0 +1,69 @@
+name: Windows build
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            resources/app/package-lock.json
+      - name: Verify version tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $version = (Get-Content resources/app/package.json | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag does not match package version" }
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          npm ci --prefix frontend
+          npm ci --prefix resources/app
+      - name: Test core and build UI
+        shell: pwsh
+        run: |
+          npm test --prefix resources/app
+          npm run build --prefix frontend
+      - name: Package Windows application
+        shell: pwsh
+        run: npm run dist:win --prefix resources/app
+      - name: Create portable archive
+        shell: pwsh
+        run: |
+          $version = (Get-Content resources/app/package.json | ConvertFrom-Json).version
+          $app = (Resolve-Path release/win-unpacked).Path
+          Compress-Archive -Path (Join-Path $app '*') -DestinationPath "release/AutoDuty-Portable-v$version.zip" -CompressionLevel Optimal
+          if (-not (Test-Path (Join-Path $app 'AutoDuty.exe'))) { throw 'Portable executable missing' }
+          if (-not (Test-Path "release/AutoDuty-Setup-$version.exe")) { throw 'Installer missing' }
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoDuty-Windows-${{ github.ref_name }}
+          path: |
+            release/AutoDuty-Setup-*.exe
+            release/AutoDuty-Portable-*.zip
+          if-no-files-found: error
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content resources/app/package.json | ConvertFrom-Json).version
+          $installer = (Resolve-Path "release/AutoDuty-Setup-$version.exe").Path
+          $portable = (Resolve-Path "release/AutoDuty-Portable-v$version.zip").Path
+          gh release create $env:GITHUB_REF_NAME $installer $portable --title "AutoDuty $env:GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md --verify-tag

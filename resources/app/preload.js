@@ -9,26 +9,11 @@ contextBridge.exposeInMainWorld('autoduty', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   setConfig: (config) => ipcRenderer.invoke('config:set', config),
 
-  // 值日执行（template：发送内容模板，空=自动拼接）
-  executeDuty: (template) => ipcRenderer.invoke('duty:execute', template),
-  previewDuty: (template) => ipcRenderer.invoke('duty:preview', template),
-  previewDutyDate: (dateStr, template) => ipcRenderer.invoke('duty:previewDate', dateStr, template),
-
-  // 值日表 CRUD
-  getDutyAll: () => ipcRenderer.invoke('duty:getAll'),
-  saveDuty: (data) => ipcRenderer.invoke('duty:save', data),
-  importDuty: () => ipcRenderer.invoke('duty:import'),
-
-  // 批量分配日期
-  assignDates: (opts) => ipcRenderer.invoke('duty:assignDates', opts),
-
-  // 别名表 CRUD
-  getAliasAll: () => ipcRenderer.invoke('alias:getAll'),
-  saveAlias: (entries) => ipcRenderer.invoke('alias:save', entries),
-  importAlias: () => ipcRenderer.invoke('alias:import'),
-
-  // 自动填充
-  fillNames: () => ipcRenderer.invoke('duty:fillNames'),
+  executeDuty: (options) => ipcRenderer.invoke('duty:execute', options),
+  previewDuty: (date, template) => ipcRenderer.invoke('duty:preview', date, template),
+  getHistory: () => ipcRenderer.invoke('duty:history'),
+  getTable: (name) => ipcRenderer.invoke('table:get', name),
+  editTable: (name, action, version, data) => ipcRenderer.invoke('table:edit', name, action, version, data),
 
   // 软件更新
   checkUpdate: (manual) => ipcRenderer.invoke('update:check', manual),
@@ -51,17 +36,16 @@ contextBridge.exposeInMainWorld('autoduty', {
     ipcRenderer.on('duty:result', (_, result) => callback(result));
   },
   onDutyExternalChange: (callback) => {
-    // contextBridge 无法返回函数（会触发 "An object could not be cloned"），
-    // 因此取消订阅独立为 offDutyExternalChange，两者传同一个回调引用
-    ipcRenderer.on('duty:externalChange', callback);
-  },
-  offDutyExternalChange: (callback) => {
-    ipcRenderer.removeListener('duty:externalChange', callback);
+    const listener = () => callback();
+    ipcRenderer.on('duty:externalChange', listener);
+    return () => ipcRenderer.removeListener('duty:externalChange', listener);
   },
   onUpdateAvailable: (callback) => {
     ipcRenderer.on('update:available', (_, info) => callback(info));
   },
   onUpdateProgress: (callback) => {
-    ipcRenderer.on('update:progress', (_, info) => callback(info));
+    const listener = (_, info) => callback(info);
+    ipcRenderer.on('update:progress', listener);
+    return () => ipcRenderer.removeListener('update:progress', listener);
   },
 });

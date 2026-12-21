@@ -2,7 +2,7 @@
    供 NavigationView / TitleBar 等组件内的 Segoe 字形使用） */
 @font-face {
   font-family: 'WinUIOnWebIcons';
-  src: url('@winui/assets/Fonts/SEGOEICONS.TTF') format('truetype');
+  src: url('./SEGOEICONS.TTF') format('truetype');
 }
 
 .icon,
@@ -62,4 +62,134 @@
   .win-nav-item {
     touch-action: manipulation;
   }
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+}
+html {
+  --ok-color: #136c39;
+  --warn-color: #a44408;
+  --action-bg: #0067b8;
+  --action-fg: white;
+}
+html.theme-dark {
+  color-scheme: dark;
+  --ok-color: #87dba7;
+  --warn-color: #ffc18b;
+  --action-bg: #74cbff;
+  --action-fg: #15232c;
+}
+.work-page {
+  height: 100%;
+  min-width: 0;
+  padding: 20px 24px 24px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.work-page > * {
+  flex-shrink: 0;
+}
+.work-page h1 {
+  font-size: 24px;
+  font-weight: 600;
+  margin: 0;
+  line-height: 1.4;
+}
+.work-heading,
+.work-page .actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.work-heading {
+  justify-content: space-between;
+}
+.work-page .panel {
+  border: 1px solid var(--card-stroke, #8884);
+  background: var(--card-bg, #8881);
+  border-radius: 10px;
+}
+.work-page .muted {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.work-page .warning {
+  color: var(--warn-color);
+  overflow-wrap: anywhere;
+}
+.work-page :is(button, textarea, input[type='date']) {
+  font: inherit;
+  border-radius: 6px;
+  color: inherit;
+  box-sizing: border-box;
+  min-height: 38px;
+  background: var(--control-color-fill-input, #8881);
+  border: 1px solid var(--control-stroke-color-default, #8885);
+  padding: 6px 12px;
+}
+.work-page button {
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+.work-page button:hover:enabled {
+  background: #8882;
+}
+.work-page button:active:enabled {
+  opacity: 0.75;
+}
+.work-page button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.work-page button[aria-pressed='true'],
+.work-page button.primary:enabled {
+  background: var(--action-bg);
+  color: var(--action-fg);
+  border-color: transparent;
+}
+.work-page :is(button, textarea, input[type='date']):focus-visible {
+  outline: 2px solid var(--action-bg);
+  outline-offset: 2px;
+}
+@media (max-width: 720px) {
+  .work-page {
+    padding: 14px;
+    gap: 10px;
+  }
+}
+@media (any-pointer: coarse) {
+  .work-page :is(button, input[type='date']),
+  .win-nav-item,
+  .win-btn {
+    min-height: 46px !important;
+  }
+  .work-page :is(input, textarea) {
+    font-size: 16px;
+  }
+}
+
+html.theme-dark .ad-content {
+  background: #202020;
+}
+html.theme-dark .work-page .panel {
+  background: #292929;
+}
+html.theme-dark .work-page .muted {
+  color: #c9c9c9;
+}
+html.theme-dark .work-page .panel.sheet {
+  background: #232323;
 }

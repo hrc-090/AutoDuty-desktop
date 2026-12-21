@@ -1,171 +1,169 @@
 <template>
-  <ScrollViewer class="ad-scroll" VerticalScrollBarVisibility="Auto" VerticalScrollMode="Auto">
-    <div class="ad-page">
-      <TextBlock class="ad-page-title" Text="首页" FontSize="24" FontWeight="600" />
-
-      <Border class="ad-card">
-        <TextBlock class="ad-label" Text="目标日期" FontSize="14" />
-        <div class="ad-row">
-          <input type="date" class="ad-input ad-date" v-model="manualDate" />
-          <Button Style="AccentButtonStyle" Content="查询" @Click="loadHome" />
-        </div>
-        <TextBlock class="ad-hint" Text="留空则按切换时间自动判断" FontSize="12" />
-      </Border>
-
-      <Border class="ad-card">
-        <TextBlock class="ad-label" Text="值日安排" FontSize="14" />
-        <TextBlock class="ad-duty" :Text="dutyText" FontSize="18" FontWeight="600" :MaxLines="6" />
-      </Border>
-
-      <Border class="ad-card">
-        <TextBlock class="ad-label" Text="发送内容模板" FontSize="14" />
-        <textarea
-          class="ad-input ad-textarea"
-          v-model="dutyTemplate"
-          rows="3"
-          placeholder="今日值日生：{值日生}"
-          @input="onTemplateInput"
-        ></textarea>
-        <TextBlock class="ad-hint" Text="支持 {表头} 占位符：{姓名}、{姓名2}、{日期}、{星期}、{值日生}（全部人员）；留空自动拼接。改动立即生效并用于定时发送。" FontSize="12" />
-      </Border>
-
-      <Border class="ad-card">
-        <TextBlock class="ad-label" Text="上次执行" FontSize="14" />
-        <TextBlock class="ad-last" :Text="homeState.last" FontSize="14" :MaxLines="4" />
-      </Border>
-
-      <Button Style="AccentButtonStyle" Content="立即执行" :IsEnabled="!homeState.executing" @Click="onExecute" />
+  <section class="work-page home">
+    <header class="work-heading">
+      <h1>值日安排</h1>
+      <span class="muted"
+        >{{ manualDate ? '手动选择' : '自动选择' }} · {{ preview.targetDate || '读取中' }}</span
+      >
+    </header>
+    <div v-if="hasDraft" class="warning">表格有未保存的草稿。预览和发送使用 Excel 中已保存的安排。</div>
+    <div class="panel">
+      <div class="actions">
+        <label for="manual-date">目标日期</label>
+        <input id="manual-date" type="date" v-model="manualDate" :disabled="sending" />
+        <button :disabled="sending" @click="manualDate = ''">恢复自动</button>
+      </div>
+      <div class="muted">每天 {{ switchHour }}:00 切换到次日，手选日期不影响定时发送。</div>
+      <div class="preview" aria-live="polite">
+        {{ loading ? '正在核对安排…' : preview.dutyText || preview.message }}
+      </div>
+      <div v-for="a in preview.ambiguities" :key="a.col + a.original" class="warning">
+        {{ a.original }} 可能是 {{ a.names.join('、') }}
+      </div>
+      <button class="primary send" :disabled="sending || loading || !preview.dutyText" @click="send">
+        {{ sending ? '正在发送…' : '发送 ' + (preview.targetDate || '') + ' 的安排' }}
+      </button>
     </div>
-  </ScrollViewer>
+    <div class="panel">
+      <label for="tpl">发送内容模板</label>
+      <textarea
+        id="tpl"
+        rows="2"
+        v-model="template"
+        :disabled="sending || !ready"
+        placeholder="今日值日生：{值日生}"
+        @input="saveTemplate"
+      ></textarea>
+      <div class="muted">
+        用 {值日生} 显示全部人员，或用 {扫地} 等表头插入对应内容。留空自动拼接，修改后同步用于定时发送。
+      </div>
+    </div>
+    <div class="last-run">
+      <span class="muted">最近一次</span>
+      <span v-if="last">{{ last.targetDate }} · {{ last.source }} · {{ last.message }}</span>
+      <span v-else>暂无发送记录</span>
+    </div>
+  </section>
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue';
-import ScrollViewer from '@winui/components/ScrollViewer.vue';
-import TextBlock from '@winui/components/TextBlock.vue';
-import Border from '@winui/components/Border.vue';
-import Button from '@winui/components/Button.vue';
-import { useAutoduty } from '../useAutoduty';
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import { autodutyApi as api } from '../useAutoduty';
 import { homeState } from '../state';
+import { showToast } from '../toast';
 
-const api = useAutoduty();
+const hasDraft = ['duty', 'alias'].some((name) => localStorage.getItem('autoduty-draft-' + name));
 const manualDate = ref('');
-const dutyText = ref('--');
-const dutyTemplate = ref('');
+const template = ref('');
+const switchHour = ref(18);
+const preview = ref({});
+const loading = ref(true);
+const sending = ref(false);
+const ready = ref(false);
+const last = ref(null);
+let seq = 0,
+  timer,
+  unsubscribe;
 
-async function loadHome() {
-  if (!api) return;
-  let preview;
-  if (manualDate.value) {
-    preview = await api.previewDutyDate(manualDate.value, dutyTemplate.value);
-  } else {
-    preview = await api.previewDuty(dutyTemplate.value);
-  }
-  dutyText.value = preview?.dutyText || '无值日安排（未分配日期或当天无数据）';
-}
-
-// 模板改动：立即持久化（供定时发送使用）并刷新预览
-function onTemplateInput() {
-  if (api) api.setConfig({ dutyTemplate: dutyTemplate.value });
-  loadHome();
-}
-
-async function onExecute() {
-  if (!api || homeState.executing) return;
-  homeState.executing = true;
-  await api.executeDuty(dutyTemplate.value);
-}
-
-// duty result 到达后刷新安排
-watch(() => homeState.tick, loadHome);
-
-onMounted(async () => {
+async function refresh() {
+  if (!ready.value) return;
+  const request = ++seq;
+  loading.value = true;
   try {
-    const cfg = await api.getConfig();
-    if (cfg) dutyTemplate.value = cfg.dutyTemplate || '';
+    const next = await api.previewDuty(manualDate.value, template.value);
+    if (request === seq) preview.value = next;
   } catch (e) {
-    // 配置不可用时忽略，模板保持默认
+    if (request === seq) preview.value = { message: e.message };
+  } finally {
+    if (request === seq) loading.value = false;
   }
-  loadHome();
+}
+function saveTemplate(event) {
+  if (event.isComposing) return;
+  api.setConfig({ dutyTemplate: event.target.value }).catch(() => showToast('模板保存失败'));
+}
+async function send() {
+  if (sending.value || loading.value || !preview.value.dutyText) return;
+  sending.value = true;
+  try {
+    const { targetDate, dutyText } = preview.value;
+    const result = await api.executeDuty({
+      manualDate: manualDate.value,
+      template: template.value,
+      expected: { targetDate, dutyText },
+    });
+    if (!result.time) showToast(result.message);
+    await refresh();
+  } catch (e) {
+    showToast('执行失败，请检查表格和接口');
+  } finally {
+    sending.value = false;
+  }
+}
+async function loadLast() {
+  last.value = (await api.getHistory())[0];
+}
+watch([manualDate, template], refresh);
+watch(
+  () => homeState.tick,
+  () => {
+    loadLast();
+    refresh();
+  }
+);
+onMounted(async () => {
+  if (!api) return;
+  unsubscribe = api.onDutyExternalChange(refresh);
+  timer = setInterval(() => {
+    if (!manualDate.value && !sending.value) refresh();
+  }, 60000);
+  try {
+    const config = await api.getConfig();
+    template.value = config.dutyTemplate || '';
+    switchHour.value = config.switchHour;
+    ready.value = true;
+    await Promise.all([refresh(), loadLast()]);
+  } catch {
+    showToast('读取配置或发送记录失败');
+  }
+});
+onBeforeUnmount(() => {
+  clearInterval(timer);
+  unsubscribe?.();
 });
 </script>
 
 <style scoped>
-.ad-scroll {
-  height: 100%;
+.home {
+  max-width: 900px;
 }
-
-.ad-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 24px 32px 40px;
-  max-width: 860px;
-}
-
-.ad-page-title {
-  color: var(--text-primary);
-}
-
-.ad-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
-  border-radius: var(--ControlCornerRadius, 4px);
-  background: var(--card-bg);
-  border: 1px solid var(--card-stroke);
-}
-
-.ad-label {
-  color: var(--text-secondary);
-}
-
-.ad-duty {
-  color: var(--text-primary);
-  white-space: pre-wrap;
-}
-
-.ad-last {
-  color: var(--text-secondary);
-}
-
-.ad-hint {
-  color: var(--text-tertiary);
-}
-
-.ad-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ad-input {
-  height: 32px;
-  padding: 0 8px;
-  border: 1px solid var(--control-stroke-color-default);
-  border-radius: var(--ControlCornerRadius, 4px);
-  background: var(--control-color-fill-input);
-  color: var(--text-primary);
-  font: inherit;
-  outline: none;
-}
-
-.ad-input:focus {
-  border-color: var(--accent-base);
-}
-
-.ad-date {
-  flex: 1;
+.panel {
+  display: grid;
+  gap: 12px;
   min-width: 0;
+  padding: 16px;
 }
-
-.ad-textarea {
-  height: auto;
-  min-height: 76px;
-  padding: 8px;
+.preview {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 6px 0;
+}
+.send {
+  justify-self: start;
+}
+textarea {
   resize: vertical;
+  min-height: 62px;
   line-height: 1.5;
-  font-family: inherit;
+}
+.last-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 14px;
 }
 </style>

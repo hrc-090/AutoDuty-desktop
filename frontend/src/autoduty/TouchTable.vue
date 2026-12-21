@@ -1,56 +1,61 @@
 <template>
-  <div class="tt" :style="{ '--tt-row-h': rowHeight + 'px' }">
-    <!-- 表头固定（横向同步滚动，纵向不跟随） -->
-    <div class="tt-head">
-      <div
-        v-for="(col, c) in columns"
-        :key="'th' + c"
-        class="tt-th"
-        :class="{ 'tt-th-date': col.type === 'date' }"
-        :style="colStyle(c)"
-      >
-        <span class="tt-th-text">{{ col.label }}</span>
+  <div ref="root" class="tt" :style="{ '--tt-row-h': rowHeight + 'px' }">
+    <div class="tt-grid" :style="{ minWidth: gridWidth }">
+      <!-- 表头固定（横向同步滚动，纵向不跟随） -->
+      <div class="tt-head">
+        <div class="tt-index">序号</div>
         <div
-          v-if="resizable"
-          class="tt-resize"
-          :title="'拖动调整列宽，双击恢复默认'"
-          @pointerdown="startResize($event, c)"
-          @dblclick.stop.prevent="resetColWidth(c)"
-        ></div>
-      </div>
-    </div>
-
-    <div class="tt-body">
-      <div v-if="!rows.length" class="tt-empty">暂无数据，点击上方「添加行」新增</div>
-      <div v-for="(row, r) in rows" :key="'tr' + r" class="tt-tr">
-        <div
-          v-for="(col, c) in columns"
-          :key="'td' + c"
-          class="tt-td"
-          :class="{ 'tt-td-date': col.type === 'date' }"
+          v-for="(col, c) in displayColumns"
+          :key="'th' + c"
+          class="tt-th"
+          :class="{ 'tt-th-date': col.type === 'date' }"
           :style="colStyle(c)"
         >
-          <!-- 日期列：自由文本输入（兼容 9/26、2026-09-26 等既有格式） -->
-          <template v-if="col.type === 'date'">
+          <span class="tt-th-text">{{ col.label }}</span>
+          <div
+            v-if="resizable"
+            class="tt-resize"
+            :title="'拖动调整列宽，双击恢复默认'"
+            @pointerdown="startResize($event, c)"
+            @dblclick.stop.prevent="resetColWidth(c)"
+          ></div>
+        </div>
+        <div class="tt-action">操作</div>
+      </div>
+
+      <div class="tt-body">
+        <div v-if="!rows.length" class="tt-empty">暂无数据，点击上方「添加行」新增</div>
+        <div v-for="(row, r) in rows" :key="'tr' + r" class="tt-tr">
+          <div class="tt-index">{{ r + 1 }}</div>
+          <div
+            v-for="(col, c) in displayColumns"
+            :key="'td' + c"
+            class="tt-td"
+            :class="{ 'tt-td-date': col.type === 'date' }"
+            :style="colStyle(c)"
+          >
             <input
               class="tt-input"
-              type="text"
-              inputmode="numeric"
               autocomplete="off"
-              :value="String(row[c] ?? '')"
-              :placeholder="col.placeholder || '如 9/26'"
-              @input="onInput(r, c, $event.target.value)"
+              type="text"
+              :disabled="disabled"
+              :value="row[col.index] ?? ''"
+              :aria-label="'第' + (r + 1) + '行 ' + col.label"
+              :placeholder="col.placeholder || (col.type === 'date' ? '如 9/26' : '点击输入')"
+              @input="onInput(r, col.index, $event.target.value)"
+              @paste="paste($event, r, c)"
+              @keydown.enter="move($event, r, c)"
             />
-          </template>
-          <input
-            v-else
-            class="tt-input"
-            type="text"
-            autocomplete="off"
-            :value="String(row[c] ?? '')"
-            :placeholder="col.placeholder || '点击输入'"
-            @input="onInput(r, c, $event.target.value)"
-          />
+          </div>
+          <div class="tt-action">
+            <button
+              :disabled="disabled"
+              :aria-label="'删除第' + (r + 1) + '行'"
+              @click="emit('remove', r)"
+            >
+              删除
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -58,9 +63,13 @@
 </template>
 
 <script setup>
-import { defineModel, ref, watch } from 'vue';
+import { ref, watch, computed } from 'vue';
+import { showToast } from './toast';
+const root = ref(null);
+const emit = defineEmits(['remove', 'edit']);
 
 const props = defineProps({
+  disabled: Boolean,
   // [{ label, type: 'text'|'date', placeholder? }]
   columns: { type: Array, required: true },
   // 行高（触屏推荐 ≥52px）
@@ -73,10 +82,16 @@ const props = defineProps({
 
 const rows = defineModel('rows', { type: Array, default: () => [] });
 
+// 日期置顶只改变显示和粘贴顺序，保存时保留工作簿原始列序。
+const displayColumns = computed(() =>
+  props.columns
+    .map((column, index) => ({ ...column, index }))
+    .sort((a, b) => Number(b.type === 'date') - Number(a.type === 'date'))
+);
+
 // ===== 列宽拖拽调整 =====
 const MIN_W = 64; // 列宽下限
 const DEFAULT_TEXT_W = 140; // 文本列默认宽度（未拖动时仍为弹性撑满，仅作为拖拽起点）
-const DEFAULT_DATE_W = 224; // 日期列默认宽度
 const WIDTHS_KEY = 'autoduty-touchtable-widths:';
 
 const colWidths = ref([]); // 仅记录被拖动过的列宽，null = 用默认布局
@@ -91,7 +106,7 @@ function loadWidths() {
 
 function saveWidths() {
   const map = {};
-  props.columns.forEach((col, i) => {
+  displayColumns.value.forEach((col, i) => {
     const w = colWidths.value[i];
     if (w != null) map[col.label] = Math.round(w);
   });
@@ -102,23 +117,26 @@ function saveWidths() {
   }
 }
 
-// 列数变化时同步宽度数组；已保存过的宽度（localStorage / 本次会话拖动）继续生效
 watch(
-  () => props.columns,
-  (cols) => {
+  displayColumns,
+  (columns) => {
     const saved = loadWidths();
-    while (colWidths.value.length < cols.length) colWidths.value.push(null);
-    if (colWidths.value.length > cols.length) colWidths.value.splice(cols.length);
-    cols.forEach((col, i) => {
-      if (colWidths.value[i] == null && typeof saved[col.label] === 'number') {
-        colWidths.value[i] = saved[col.label];
-      }
-    });
+    colWidths.value = columns.map((col) =>
+      typeof saved[col.label] === 'number' ? saved[col.label] : null
+    );
   },
   { immediate: true }
 );
 
-// 列样式：拖动过的列用固定宽度，其余走默认布局（文本列弹性撑满、日期列 224px）
+// 列样式：拖动过的列用固定宽度，其余走默认布局（文本列弹性撑满、日期列 248px）
+const gridWidth = computed(
+  () =>
+    displayColumns.value.reduce(
+      (total, col, index) => total + (colWidths.value[index] ?? (col.type === 'date' ? 248 : 96)),
+      111
+    ) + 'px'
+);
+
 function colStyle(c) {
   const w = colWidths.value[c];
   if (w != null) return { width: w + 'px', flex: '0 0 auto', minWidth: w + 'px' };
@@ -167,15 +185,40 @@ function resetColWidth(c) {
   saveWidths();
 }
 
-function setCell(r, c, v) {
-  const next = rows.value[r] ? rows.value[r].slice() : [];
-  next[c] = v;
-  rows.value[r] = next;
+function onInput(r, c, value) {
+  rows.value[r][c] = value;
+  emit('edit');
 }
-
-function onInput(r, c, v) {
-  setCell(r, c, v);
+function paste(event, r, c) {
+  const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n').replace(/\n$/, '');
+  if (!/[\t\n]/.test(text)) return;
+  event.preventDefault();
+  const block = text.split('\n').map((line) => line.split('\t'));
+  if (block.some((line) => c + line.length > props.columns.length)) {
+    showToast('粘贴区域超出表格列数，请重新选择');
+    return;
+  }
+  block.forEach((line, i) => {
+    if (!rows.value[r + i]) rows.value.push(props.columns.map(() => ''));
+    line.forEach((cell, j) => {
+      rows.value[r + i][displayColumns.value[c + j].index] = cell;
+    });
+  });
+  emit('edit');
 }
+function focusCell(r, c) {
+  const input = root.value.querySelectorAll('.tt-tr')[r]?.querySelectorAll('input')[c];
+  if (input) {
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+}
+function move(event, r, c) {
+  if (event.isComposing) return;
+  event.preventDefault();
+  focusCell(r + (event.shiftKey ? -1 : 1), c);
+}
+defineExpose({ focusCell });
 </script>
 
 <style scoped>
@@ -185,7 +228,7 @@ function onInput(r, c, v) {
   min-height: 0;
   overflow: auto;
   touch-action: pan-x pan-y;
-  overscroll-behavior: contain;
+  scroll-padding: 52px 0 0 48px;
   background: #fff;
 }
 
@@ -228,7 +271,7 @@ function onInput(r, c, v) {
 }
 
 .tt-th-date {
-  flex: 0 0 224px;
+  flex: 0 0 248px;
 }
 
 .tt-th-text {
@@ -266,7 +309,7 @@ function onInput(r, c, v) {
 }
 
 .tt-td-date {
-  flex: 0 0 224px;
+  flex: 0 0 248px;
   position: relative;
 }
 
@@ -302,7 +345,7 @@ function onInput(r, c, v) {
 }
 
 /* 触屏兜底：进一步加大触摸目标与字号 */
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
   .tt-input {
     font-size: 16px;
   }
@@ -321,6 +364,48 @@ function onInput(r, c, v) {
   }
 }
 
+.tt-index,
+.tt-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  font-size: 13px;
+  background: var(--sheet-bg, #fff);
+  flex: 0 0 64px;
+}
+.tt-index {
+  flex-basis: 46px;
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  border-right: 1px solid var(--card-stroke, #8884);
+}
+.tt-action button {
+  padding: 5px;
+  min-width: 48px;
+}
+.tt-head > * {
+  background: var(--sheet-head, #f3f3f3);
+}
+.tt-td {
+  background: var(--sheet-bg, #fff);
+}
+.tt-tr:focus-within .tt-index {
+  background: var(--action-bg);
+  color: var(--action-fg);
+}
+.tt-input:focus {
+  box-shadow: inset 0 0 0 2px var(--action-bg);
+}
+.tt-resize::after {
+  content: '';
+  display: block;
+  margin: 14px auto;
+  height: 18px;
+  width: 2px;
+  background: #8887;
+}
 </style>
 
 <style>
@@ -328,6 +413,8 @@ function onInput(r, c, v) {
    独立非 scoped 块：scoped + :global(html.theme-dark) 前缀规则在构建压缩时
    会被错误合并丢失选择器（产物变成 html.theme-dark{...}），导致表格深色失效 */
 html.theme-dark .tt {
+  --sheet-bg: #232323;
+  --sheet-head: #2e2e2e;
   background: #232323;
 }
 
