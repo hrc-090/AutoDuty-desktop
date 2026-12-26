@@ -1,6 +1,19 @@
 # AutoDuty 桌面版
 
-这个分支包含 [AutoDuty Preview 2.0.0-alpha.1](#rust-试用版) 和原有的 Electron 1.0.6。两版沿用 Vue 和 WinUIonWeb 界面，使用本地 Excel 工作簿。试用版由 Rust 负责排班、表格读写和通知。
+AutoDuty 2.0.0 使用 Rust 和 Tauri 2 处理排班、Excel 工作簿和通知，保留 Vue 与 WinUIonWeb 界面。值日表、别名表、配置和发送记录保存在本机。
+
+[下载 Windows x64 正式版](https://github.com/hrc-090/AutoDuty-desktop/releases/latest) · [发行说明](RELEASE_NOTES.md)
+
+## 安装和升级
+
+- 运行 `AutoDuty-Setup-2.0.0.exe`，或把 `AutoDuty-Portable-v2.0.0.zip` 完整解压后运行根目录的 `AutoDuty.exe`。两种方式都需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
+- 从 1.x 升级前请保存草稿、备份表格、停用旧版的定时发送、开机启动及协议注册，再从托盘退出旧版。新版使用 `%APPDATA%\com.hrc090.autoduty`。当新版数据尚未创建，且 `%APPDATA%\AutoDuty` 中有值日表时，首次启动会复制旧工作簿、有效的 API 地址、切换时间、主题、模板及最多 100 条发送结果摘要。旧版文件保持原样。
+- Preview 使用 `%APPDATA%\com.hrc090.autoduty.preview`。如需沿用其中的工作簿，请分别在「值日表」和「别名表」中导入。若自动迁移失败，请在确认旧文件无误后手动导入并核对设置。
+- 新版默认关闭定时发送、开机启动、隐藏启动和 `duty://` 协议注册。启用前请核对表格与通知接收地址，避免重复发送。关闭主窗口后程序保留在托盘，点击图标可恢复界面，右键选择「退出」可完全关闭。移动或移除免安装版前请先关闭协议注册和开机启动。
+
+## 开始使用
+
+首次全新安装会生成示例表。进入「值日表」，点击「分配日期」并确认，回到「首页」选择对应日期即可预览。预览无需填写 API 地址。需要发送时，在「设置」中填写接收端地址并保存。程序以 UTF-8 原文发送 HTTP POST，沿用 `application/x-www-form-urlencoded` 内容类型，不自动跟随重定向。
 
 ## 排班和发送
 
@@ -11,42 +24,9 @@
 - 点击单元格后可粘贴从 Excel 复制的多行多列。Enter 和 Shift+Enter 在同列移动，Ctrl+S 保存。草稿只保存在本机，发送使用已保存的表格。导入会替换当前表格，导入前请保留原始工作簿，程序主要使用首张工作表的值。
 - 发送记录保留最近 100 次的目标日期、触发时间、来源和结果，可按是否发送成功筛选。成功以接收端返回 HTTP 成功状态为准。
 
-## Electron 1.0.6 构建和测试
+## 构建与测试
 
-使用 Node.js 24 和 npm。前端依赖由锁文件指定，图标字体来自项目原有产物。项目不再需要单独检出 WinUIonWeb。
-
-在仓库根目录执行以下命令。构建会重新生成 `resources/app/dist`。
-
-```sh
-npm ci --prefix resources/app
-npm ci --prefix frontend
-npm run build --prefix frontend
-npm test --prefix resources/app
-```
-
-首次运行界面测试时，在 frontend 目录安装 Playwright 的 Chromium 浏览器。
-
-```sh
-cd frontend
-npx playwright install chromium
-npm run test:ui
-```
-
-界面测试打开实际构建的页面，使用临时 Excel 文件，模拟 Electron 的进程通信和通知接收端。测试不使用班级名单，也不会发送真实通知。运行完整桌面程序还需要 Electron 运行时，主入口为 `resources/app/main.js`。推送 `v1.0.6` 标签后，GitHub Actions 会构建 Windows 安装包与便携版，并发布到 GitHub Release。
-
-## Rust 试用版
-
-### Windows x64 快速试用
-
-1. 运行安装程序，或将免安装 ZIP 完整解压到固定目录后运行 `autoduty.exe`。保留同目录的 `WebView2Loader.dll`。系统需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。本次试用包从 Linux 交叉构建，未做代码签名，尚未经过 Windows 实机验证。
-2. 首次启动会生成示例表。进入“值日表”，点击“分配日期”并确认，回到“首页”选择分配到的日期，即可查看预览。无需填写 API 地址。
-3. 安装版和免安装版共用 `%APPDATA%\com.hrc090.autoduty.preview`，与 Electron 版数据分开。要沿用旧数据，请先备份原始文件，在“值日表”和“别名表”中分别点击“导入 Excel”。导入只取首张工作表的值。保存时会生成新的工作簿，不保留原有格式、公式和其他工作表。
-4. 试用版初始 API 地址为空，定时发送、开机启动、隐藏启动和 `duty://` 协议注册默认关闭。建议先用测试接收地址手动发送。切换到正式接收地址前，请确认原版已关闭定时发送，避免重复通知。
-5. 关闭主窗口会释放 WebView，Rust 进程继续在托盘中运行。点击托盘图标或再次启动程序可重新打开窗口。要完全退出，请右键点击托盘图标并选择“退出”。移动或删除免安装版之前，请先关闭已启用的协议注册和开机启动。
-
-### 构建和验证
-
-使用 Node.js 24、Rust 1.94 或更新的稳定版本，以及 [Tauri 2 系统依赖](https://v2.tauri.app/start/prerequisites/)。在仓库根目录运行以下命令。前端产物写入 `frontend/dist`，原 Electron 版的 `resources/app/dist` 保持不变。
+需要 Node.js 22.12 以上或 24、Rust 1.94 以上稳定版，以及 [Tauri 2 系统依赖](https://v2.tauri.app/start/prerequisites/)。以下命令均从仓库根目录执行。
 
 ```sh
 npm ci --prefix frontend
@@ -56,17 +36,33 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --locked --workspace --all-tar
 cargo build --manifest-path src-tauri/Cargo.toml --locked --features custom-protocol
 ```
 
-在 Windows x64 上安装 Visual Studio C++ 生成工具和 Windows SDK 后，运行 `npm run tauri --prefix frontend -- build` 生成 NSIS 安装程序。开发时可用 `npm run tauri --prefix frontend -- dev`。单独测试业务逻辑可运行 `cargo test --manifest-path src-tauri/Cargo.toml --locked -p autoduty-core`。
+使用 `npm run tauri --prefix frontend -- dev` 启动开发环境。仅测试业务逻辑时可单独运行 `cargo test --manifest-path src-tauri/Cargo.toml --locked -p autoduty-core`。
 
-Linux 上的桌面集成测试需要 Python 3、WebKitWebDriver、Xvfb、D-Bus、Openbox 和 xdotool。在普通用户下运行，测试使用临时数据目录、独立的图形会话和本机 HTTP 回环接收端。它会验证 Vue 到 Rust 的调用、外部改表时的草稿保护、通知和记录，以及隐藏启动和两次关闭后重开。
+### Windows x64 打包
+
+安装 Visual Studio C++ 生成工具、Windows SDK 和 Rust MSVC x64 工具链。执行以下命令以运行兼容性测试并构建安装程序与免安装目录。
+
+```sh
+npm ci --prefix resources/app
+npm test --prefix resources/app
+npm run dist:win --prefix resources/app
+```
+
+`scripts/package-windows.cjs` 检查版本、构建前端、运行 Rust 测试并生成 NSIS 安装程序。输出位于 `release/`。已有的 Windows 发布工作流将 `release/win-unpacked` 中的内容打包，保留根目录中的 `AutoDuty.exe` 以兼容 1.x 更新器。GitHub 托管的 Windows 构建机会在全新环境中安装并启动两个版本，验证 WebView2 界面、配置和表格读取。
+
+### 桌面及兼容性测试
+
+Linux 桌面测试需要 Python 3、WebKitWebDriver、Xvfb、D-Bus、Openbox 和 xdotool。用普通用户在独立图形会话中运行。测试使用临时数据目录及本机 HTTP 回环接收端，覆盖实际窗口操作、Excel 冲突处理、发送、隐藏启动和窗口重开。
 
 ```sh
 xvfb-run -a dbus-run-session -- sh -c 'openbox >/dev/null 2>&1 & python3 frontend/test/tauri.py src-tauri/target/debug/autoduty'
 ```
 
-### 代码分工和更新
+原有 Electron 代码保留用于回归测试。安装两套 npm 依赖后，`npm run build --prefix frontend` 会重新生成 `resources/app/dist`。随后可在 `frontend` 目录中运行 `npx playwright install chromium` 和 `npm run test:ui`。测试使用模拟的 Electron 接口和临时数据。
 
-- `src-tauri/core` 提供排班、姓名匹配、Excel 读写、配置、发送记录和定时判断，独立于 Tauri。
-- `src-tauri/src` 管理窗口、托盘、单实例、文件选择、系统设置和 IPC。耗时任务在工作线程执行。
-- `frontend/src/autoduty/useAutoduty.js` 对接 Tauri 和原 Electron preload。两套宿主可分别构建。
-- 当前试用包只提供 GitHub 发布页入口。Windows 签名更新需要在构建时同时提供 `AUTODUTY_UPDATE_PUBLIC_KEY` 和 HTTPS 地址 `AUTODUTY_UPDATE_ENDPOINT`，发布端另需提供对应的已签名更新包。仓库原有的发布工作流仍用于 Electron 版。
+## 代码结构
+
+- `src-tauri/core` 提供排班、姓名匹配、Excel 读写、一次性数据迁移、配置、通知和发送记录。
+- `src-tauri/src` 管理窗口、托盘、单实例、系统设置和 IPC。耗时操作在工作线程运行。
+- `frontend/src/autoduty/useAutoduty.js` 负责前端通信。Rust 版前端写入 `frontend/dist`。
+- 2.0.0 通过设置页打开 GitHub 最新正式版下载页。要部署签名更新，构建时需同时提供 `AUTODUTY_UPDATE_PUBLIC_KEY` 和 HTTPS 地址 `AUTODUTY_UPDATE_ENDPOINT`，发布端需配套生成签名和更新清单。
