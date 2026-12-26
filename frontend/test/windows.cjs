@@ -11,27 +11,65 @@ const { chromium } = require('playwright');
 const { version } = require('../package.json');
 const { identifier } = require('../../src-tauri/tauri.conf.json');
 
+function inspectWindow(child) {
+  const script = fs.readFileSync(path.join(__dirname, 'windows-ui.ps1'), 'utf8');
+  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8', timeout: 25000, windowsHide: true,
+    env: { ...process.env, AUTODUTY_TEST_PID: String(child.pid) },
+  });
+}
+
+function verifyProfile() {
+  const dir = path.join(process.env.APPDATA, identifier);
+  const config = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+  assert.equal(config.autoNotify, false);
+  assert.equal(config.autoStart, false);
+  assert.equal(config.registerProtocol, false);
+  assert.equal(config.apiUrl, '');
+  for (const file of ['值日表.xlsx', 'aliases.xlsx']) {
+    assert(fs.statSync(path.join(dir, file)).size > 0);
+  }
+}
+
 async function openApp(exe, args) {
   const socket = net.createServer().listen(0, '127.0.0.1');
   await once(socket, 'listening');
   const { port } = socket.address();
   await new Promise(resolve => socket.close(resolve));
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'autoduty-webview-'));
+  console.log('Launching', exe);
   const child = spawn(exe, args, {
-    env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port },
-    stdio: 'inherit',
+    env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile, RUST_BACKTRACE: '1',
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--force-renderer-accessibility --remote-debugging-port=' + port },
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
+  child.stdout.pipe(process.stdout, {end: false});
+  child.stderr.pipe(process.stderr, {end: false});
   let browser;
   try {
     const url = 'http://127.0.0.1:' + port;
-    const deadline = Date.now() + 60000;
+    const start = Date.now();
+    let nextInspection = 10000;
     for (;;) {
       assert.equal(child.exitCode, null, 'AutoDuty exited during startup');
-      if (await fetch(url + '/json/version').then(r => r.ok).catch(() => false)) break;
-      assert(Date.now() < deadline, 'WebView2 did not start');
-      await delay(300);
+      if (await fetch(url + '/json/version', {signal: AbortSignal.timeout(1500)}).then(r => r.ok).catch(() => false)) break;
+      if (Date.now() - start >= nextInspection) {
+        const text = inspectWindow(child);
+        console.log(text);
+        const data = path.join(process.env.APPDATA, identifier);
+        console.log('Profile files:', fs.existsSync(data) ? fs.readdirSync(data) : 'not created');
+        console.log('Temporary browser profile:', fs.readdirSync(profile));
+        if (text.includes('值日安排') && text.includes('当天没有值日安排') && text.includes('设置')) {
+          verifyProfile();
+          console.log('Native accessibility verified the WebView2 home page and loaded preview for', exe);
+          return;
+        }
+        nextInspection += 15000;
+      }
+      assert(Date.now() - start < 60000, 'No loaded AutoDuty home page via WebView2 or Windows UI Automation');
+      await delay(400);
     }
+    console.log('Connected to WebView2');
     browser = await chromium.connectOverCDP(url, { timeout: 20000 });
     const context = browser.contexts()[0];
     const page = context.pages()[0] || await context.waitForEvent('page', { timeout: 20000 });
@@ -51,6 +89,8 @@ async function openApp(exe, args) {
     console.log('WebView2 UI, configuration, Excel and version passed for', exe);
   } finally {
     if (browser) await browser.close().catch(() => {});
+    child.stdout.destroy();
+    child.stderr.destroy();
     if (child.exitCode === null && !child.signalCode) {
       const closed = once(child, 'exit');
       child.kill();
@@ -70,6 +110,12 @@ async function main() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'autoduty-setup-'));
   execFileSync(installer, ['/S', '/NS', '/D=' + temp], { timeout: 180000, stdio: 'inherit' });
   const installed = path.join(temp, 'autoduty.exe');
+  const info = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '(Get-Item -LiteralPath $env:AUTODUTY_TEST_EXE).VersionInfo.ProductVersion'], {
+    encoding: 'utf8', env: {...process.env, AUTODUTY_TEST_EXE: installed}
+  }).trim();
+  console.log('Installed product version:', info);
+  assert(info === version || info === version + '.0');
   assert(fs.existsSync(installed), 'NSIS did not install the application');
   await openApp(installed, []);
   await openApp(portable, ['--duty-update']);
