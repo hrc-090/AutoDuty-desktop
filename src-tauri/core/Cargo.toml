@@ -1,0 +1,19 @@
+[package]
+name = "autoduty-core"
+version = "2.0.0-alpha.1"
+description = "AutoDuty scheduling, workbooks, local persistence and delivery"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[dependencies]
+blake3 = "1"
+calamine = { version = "0.41", features = ["chrono"] }
+chrono = { version = "0.4", features = ["serde"] }
+pinyin = { version = "0.11", default-features = false, features = ["plain"] }
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls"] }
+rust_xlsxwriter = "0.107"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"

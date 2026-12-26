@@ -25,7 +25,7 @@
 
         <ToggleSwitch Header="开机自启动" :IsOn="settings.autoStart" @update:IsOn="settings.autoStart = $event" />
         <ToggleSwitch Header="启动时隐藏主界面" :IsOn="settings.startHidden" @update:IsOn="settings.startHidden = $event" />
-        <ToggleSwitch Header="注册 duty:// URL 协议" :IsOn="settings.registerProtocol" @update:IsOn="settings.registerProtocol = $event" />
+        <ToggleSwitch v-if="supportsProtocol" Header="注册 duty:// URL 协议" :IsOn="settings.registerProtocol" @update:IsOn="settings.registerProtocol = $event" />
 
         <div class="ad-field">
           <TextBlock class="ad-label" Text="外观主题" FontSize="14" />
@@ -40,6 +40,25 @@
       <div class="ad-card">
         <TextBlock class="ad-section-title" Text="软件更新" FontSize="16" FontWeight="600" />
 
+        <template v-if="rust">
+          <TextBlock class="ad-version" :Text="'AutoDuty Preview · v' + currentVersion" FontSize="14" />
+          <template v-if="signedUpdates">
+            <ToggleSwitch Header="启动时自动检查更新" :IsOn="settings.autoUpdate" @update:IsOn="settings.autoUpdate = $event" />
+            <TextBlock class="ad-hint" Text="仅安装通过签名验证的 Windows 更新。" FontSize="12" />
+            <TextBlock v-if="updateResult" class="ad-update-result" :Text="updateResult" FontSize="14" :MaxLines="6" />
+            <div class="ad-row">
+              <Button Content="检查更新" :IsEnabled="!updating" @Click="checkSignedUpdate" />
+              <Button v-if="newVersion" Style="AccentButtonStyle" Content="下载并安装" :IsEnabled="!updating" @Click="installSignedUpdate" />
+            </div>
+          </template>
+          <template v-else>
+            <TextBlock class="ad-hint" Text="此试用版尚未配置自动更新，可在 GitHub 查看已发布的版本。" FontSize="12" />
+            <div class="ad-row">
+              <Button Content="查看 GitHub 发布页" @Click="openReleases" />
+            </div>
+          </template>
+        </template>
+        <template v-else>
         <TextBlock class="ad-hint" Text="更新源：GitHub Releases（hrc-090/AutoDuty-desktop）" FontSize="12" />
 
         <ToggleSwitch Header="启动时自动检查更新" :IsOn="settings.autoUpdate" @update:IsOn="settings.autoUpdate = $event" />
@@ -84,9 +103,10 @@
             <Button Style="DefaultButtonStyle" Content="取消下载" @Click="onCancelDownload" />
           </div>
         </div>
+        </template>
       </div>
 
-      <Button Style="AccentButtonStyle" Content="保存设置" @Click="onSave" />
+      <Button Style="AccentButtonStyle" Content="保存设置" :IsEnabled="loaded && !saving" @Click="onSave" />
     </div>
   </ScrollViewer>
 </template>
@@ -99,6 +119,14 @@ import { showToast } from '../toast';
 import { applyTheme } from '../theme';
 
 const api = useAutoduty();
+const rust = api?.runtime === 'tauri';
+const loaded = ref(false);
+const saving = ref(false);
+const supportsProtocol = ref(!rust);
+const signedUpdates = ref(false);
+const updating = ref(false);
+const newVersion = ref('');
+const report = (error) => showToast(error?.message || String(error));
 const settings = reactive({
   apiUrl: '',
   switchHour: 18,
@@ -165,6 +193,9 @@ async function loadSettings() {
   settings.updateProxy = config.updateProxy || '';
   settings.theme = config.theme || 'system';
   currentVersion.value = config.currentVersion || '-';
+  supportsProtocol.value = !rust || !!config.supportsProtocol;
+  signedUpdates.value = !!config.signedUpdates;
+  loaded.value = true;
 }
 
 async function loadProxyList() {
@@ -183,28 +214,78 @@ async function onSave() {
     showToast('请输入 0 到 23 之间的整点小时');
     return;
   }
-  await api.setConfig({
-    apiUrl: settings.apiUrl.trim(),
-    switchHour: parseInt(settings.switchHour, 10),
-    autoNotify: settings.autoNotify,
-    autoStart: settings.autoStart,
-    startHidden: settings.startHidden,
-    registerProtocol: settings.registerProtocol,
-    autoUpdate: settings.autoUpdate,
-    updateProxy: settings.updateProxy,
-    theme: settings.theme,
-  });
-  applyTheme(settings.theme);
-  showToast('设置已保存');
+  saving.value = true;
+  try {
+    await api.setConfig({
+      apiUrl: settings.apiUrl.trim(),
+      switchHour: settings.switchHour,
+      autoNotify: settings.autoNotify,
+      autoStart: settings.autoStart,
+      startHidden: settings.startHidden,
+      ...(supportsProtocol.value ? { registerProtocol: settings.registerProtocol } : {}),
+      ...(!rust || signedUpdates.value ? { autoUpdate: settings.autoUpdate } : {}),
+      ...(!rust ? { updateProxy: settings.updateProxy } : {}),
+      theme: settings.theme,
+    });
+    applyTheme(settings.theme);
+    showToast('设置已保存');
+  } catch (error) {
+    report(error);
+  } finally {
+    saving.value = false;
+  }
 }
 
 // 主题切换即时生效并立即持久化（无需再点「保存设置」，重启后保持）
-function onThemeChange(e) {
+async function onThemeChange(e) {
+  const previous = settings.theme;
   const v = e.target.value;
   settings.theme = v;
   if (!v) return;
   applyTheme(v);
-  if (api) api.setConfig({ theme: v });
+  try {
+    await api?.setConfig({ theme: v });
+  } catch (error) {
+    if (settings.theme === v) {
+      settings.theme = previous;
+      applyTheme(previous);
+    }
+    report(error);
+  }
+}
+
+async function openReleases() {
+  await api.openReleases().catch(report);
+}
+
+async function checkSignedUpdate() {
+  if (updating.value) return;
+  updating.value = true;
+  newVersion.value = '';
+  updateResult.value = '正在检查更新…';
+  try {
+    const info = await api.checkUpdate();
+    newVersion.value = info.hasUpdate ? info.latest : '';
+    renderUpdateResult(info);
+  } catch (error) {
+    updateResult.value = error?.message || String(error);
+  } finally {
+    updating.value = false;
+  }
+}
+
+async function installSignedUpdate() {
+  if (updating.value || !newVersion.value) return;
+  updating.value = true;
+  updateResult.value = '正在下载并验证安装包…';
+  try {
+    await api.installUpdate(newVersion.value);
+    updateResult.value = '正在安装更新…';
+  } catch (error) {
+    updateResult.value = error?.message || String(error);
+  } finally {
+    updating.value = false;
+  }
 }
 
 async function onCheckUpdate() {
@@ -295,8 +376,8 @@ function renderUpdateResult(r) {
 
 let unsubscribe;
 onMounted(() => {
-  loadSettings();
-  loadProxyList();
+  loadSettings().catch(report);
+  if (!rust) loadProxyList();
   unsubscribe = api?.onUpdateProgress?.(onUpdateProgress);
 });
 onBeforeUnmount(() => unsubscribe?.());

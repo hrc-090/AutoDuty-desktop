@@ -1,3 +1,4 @@
+import { autodutyApi } from './useAutoduty';
 // 主题控制：'system' | 'light' | 'dark'
 // WinUIonWeb 的 token 定义在 html.theme-light / html.theme-dark 两个类上，
 // 见 winuionweb/style.css。system 模式监听 prefers-color-scheme；
@@ -33,10 +34,11 @@ export function applyTheme(theme) {
 
 // 启动时读取配置中的主题并应用（调用方无需等待）
 export async function initTheme() {
+  applyTheme('system');
   let theme = 'system';
   try {
-    if (typeof window !== 'undefined' && window.autoduty && window.autoduty.getConfig) {
-      const config = await window.autoduty.getConfig();
+    if (autodutyApi && autodutyApi.getConfig) {
+      const config = await autodutyApi.getConfig();
       if (config && config.theme) theme = config.theme;
     }
   } catch (e) {}

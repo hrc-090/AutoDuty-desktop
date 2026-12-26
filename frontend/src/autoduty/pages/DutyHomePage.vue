@@ -73,7 +73,7 @@ async function refresh() {
     const next = await api.previewDuty(manualDate.value, template.value);
     if (request === seq) preview.value = next;
   } catch (e) {
-    if (request === seq) preview.value = { message: e.message };
+    if (request === seq) preview.value = { message: e?.message || String(e) };
   } finally {
     if (request === seq) loading.value = false;
   }
@@ -95,7 +95,7 @@ async function send() {
     if (!result.time) showToast(result.message);
     await refresh();
   } catch (e) {
-    showToast('执行失败，请检查表格和接口');
+    showToast(e?.message || String(e));
   } finally {
     sending.value = false;
   }

@@ -162,7 +162,7 @@ async function load() {
     error.value = '';
     if (draft && !conflict.value) showToast('已恢复未保存的草稿');
   } catch (e) {
-    error.value = '读取失败，请检查文件。' + e.message;
+    error.value = '读取失败，请检查文件。' + (e?.message || String(e));
   }
 }
 async function checkExternal() {
@@ -263,7 +263,7 @@ async function perform(action) {
   ++checking;
   error.value = '';
   try {
-    if (dirty.value) {
+    if (dirty.value && action !== 'import') {
       const saved = await edit('save', snapshot());
       if (!saved) return;
       dirty.value = false;
@@ -280,12 +280,16 @@ async function perform(action) {
       const result = await edit(action, { weekdays: [...weekdays.value] });
       if (!result) return;
       if (action === 'assign') assignOpen.value = false;
+      if (action === 'import') {
+        dirty.value = false;
+        localStorage.removeItem(draftKey);
+      }
       ambiguities.value = result.ambiguities || [];
       showToast(result.message);
     }
     await load();
   } catch (e) {
-    error.value = e.message || '操作失败，请重试';
+    error.value = e?.message || String(e);
   } finally {
     busy.value = false;
   }

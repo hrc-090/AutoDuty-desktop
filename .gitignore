@@ -43,3 +43,4 @@ pkg-temp/
 updates/
 app.new.asar
 static-server.cjs
+frontend/dist/

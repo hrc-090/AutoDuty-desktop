@@ -1,6 +1,7 @@
 <template>
   <div class="ad-shell">
     <TitleBar
+      v-if="api?.runtime !== 'tauri'"
       Title="AutoDuty"
       Subtitle="值日提醒"
       PreferredHeightOption="Tall"
