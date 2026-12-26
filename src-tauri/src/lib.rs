@@ -147,7 +147,7 @@ async fn table_open_local(service: State<'_, Backend>, name: Kind) -> Result<ser
 #[tauri::command]
 async fn open_releases() -> Result<()> {
     tauri::async_runtime::spawn_blocking(|| {
-        open::that("https://github.com/hrc-090/AutoDuty-desktop/releases")
+        open::that("https://github.com/hrc-090/AutoDuty-desktop/releases/latest")
     })
     .await
     .map_err(|_| "无法启动浏览器")?
@@ -162,7 +162,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
-                .app_name("AutoDuty Preview")
+                .app_name("AutoDuty")
                 .arg("--autostart")
                 .build(),
         );
@@ -178,13 +178,15 @@ pub fn run() {
     builder
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
+            #[cfg(windows)]
+            let migration = autoduty_core::migrate_v1(&app.path().data_dir()?.join("AutoDuty"), &dir);
             let service = match Service::new(dir.clone()) {
                 Ok(service) => Arc::new(service),
                 Err(error) => {
                     let handle = app.handle().clone();
                     app.dialog()
                         .message(format!("无法打开本地数据。{error}\n{}", dir.display()))
-                        .title("AutoDuty Preview")
+                        .title("AutoDuty")
                         .kind(tauri_plugin_dialog::MessageDialogKind::Error)
                         .show(move |_| handle.exit(1));
                     return Ok(());
@@ -192,6 +194,19 @@ pub fn run() {
             };
             app.manage(service.clone());
             desktop::setup(app.handle(), service)?;
+            #[cfg(windows)]
+            match migration {
+                Ok(false) => {}
+                Ok(true) => {
+                    app.dialog()
+                        .message("已复制 1.x 的值日数据，旧版文件保持不变。请核对表格、模板和接收地址。定时发送与开机启动默认关闭，启用前请先退出旧版并关闭旧版自启动。")
+                        .title("AutoDuty · 升级完成")
+                        .show(|_| {});
+                }
+                Err(error) => {
+                    desktop::report(app.handle(), format!("未能完整导入 1.x 数据。{error}\n旧版文件保持不变，请在核对表格和设置后再发送。"));
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

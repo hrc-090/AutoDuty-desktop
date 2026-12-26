@@ -3,7 +3,7 @@ use autoduty_core::Result;
 use serde_json::Value;
 use tauri::AppHandle;
 
-const NOT_CONFIGURED: &str = "此试用版尚未配置签名更新";
+const NOT_CONFIGURED: &str = "尚未配置签名更新，请前往 GitHub 发布页";
 const KEY: Option<&str> = option_env!("AUTODUTY_UPDATE_PUBLIC_KEY");
 const ENDPOINT: Option<&str> = option_env!("AUTODUTY_UPDATE_ENDPOINT");
 

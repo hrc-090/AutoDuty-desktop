@@ -48,7 +48,7 @@ pub struct ConfigPatch {
 }
 
 impl Config {
-    fn validate(&mut self) -> Result<()> {
+    pub(crate) fn validate(&mut self) -> Result<()> {
         if self.switch_hour > 23 {
             return Err("切换时间必须在 0 到 23 之间".into());
         }

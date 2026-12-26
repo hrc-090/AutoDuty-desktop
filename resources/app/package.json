@@ -1,6 +1,6 @@
 {
   "name": "autoduty",
-  "version": "1.0.6",
+  "version": "2.0.0",
   "description": "值日安排自动化管理系统",
   "main": "main.js",
   "dependencies": {
@@ -11,7 +11,7 @@
   },
   "scripts": {
     "test": "node --test test/*.test.cjs",
-    "dist:win": "electron-builder --win nsis --x64 --publish never"
+    "dist:win": "node ../../scripts/package-windows.cjs"
   },
   "productName": "AutoDuty",
   "devDependencies": {

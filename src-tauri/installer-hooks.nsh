@@ -1,4 +1,4 @@
-; Only remove a protocol explicitly registered by this exact copy of Preview.
+; Only remove a protocol explicitly registered by this exact copy of AutoDuty.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     ReadRegStr $0 HKCU "Software\Classes\duty" ""

@@ -20,7 +20,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn file_name(self) -> &'static str {
+    pub(crate) fn file_name(self) -> &'static str {
         match self {
             Self::Duty => "值日表.xlsx",
             Self::Alias => "aliases.xlsx",

@@ -20,7 +20,7 @@ pub(crate) struct TrayActive;
 pub(crate) fn report(app: &AppHandle, message: String) {
     app.dialog()
         .message(message)
-        .title("AutoDuty Preview")
+        .title("AutoDuty")
         .kind(MessageDialogKind::Error)
         .show(|_| {});
 }
@@ -218,7 +218,7 @@ pub(crate) fn setup(app: &AppHandle, service: Backend) -> Result<(), Box<dyn std
         .icon(icon)
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .tooltip("AutoDuty Preview")
+        .tooltip("AutoDuty")
         .on_tray_icon_event(|tray, event| {
             if matches!(
                 event,

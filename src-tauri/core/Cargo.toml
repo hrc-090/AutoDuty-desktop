@@ -1,6 +1,6 @@
 [package]
 name = "autoduty-core"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 description = "AutoDuty scheduling, workbooks, local persistence and delivery"
 edition = "2024"
 rust-version = "1.94"

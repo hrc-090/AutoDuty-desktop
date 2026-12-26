@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 BINARY = Path(sys.argv[1]).resolve()
-APP_ID = "com.hrc090.autoduty.preview"
+APP_ID = "com.hrc090.autoduty"
 
 
 class Receiver(BaseHTTPRequestHandler):
@@ -139,8 +139,8 @@ def test(app, data_dir, port):
     assert (data_dir / "值日表.xlsx").exists() and (data_dir / "aliases.xlsx").exists()
     app.text("当天没有值日安排")
     app.click("设置")
-    app.text("AutoDuty Preview · v")
-    app.text("尚未配置自动更新")
+    app.text("AutoDuty · v")
+    app.text("请在 GitHub 发布页")
     app.fill("input.ad-number", "19")
     app.fill('input[placeholder*="localhost"]', f"http://127.0.0.1:{port}/duty")
     app.click("保存设置")

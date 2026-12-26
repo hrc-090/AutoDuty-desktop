@@ -41,7 +41,7 @@
         <TextBlock class="ad-section-title" Text="软件更新" FontSize="16" FontWeight="600" />
 
         <template v-if="rust">
-          <TextBlock class="ad-version" :Text="'AutoDuty Preview · v' + currentVersion" FontSize="14" />
+          <TextBlock class="ad-version" :Text="'AutoDuty · v' + currentVersion" FontSize="14" />
           <template v-if="signedUpdates">
             <ToggleSwitch Header="启动时自动检查更新" :IsOn="settings.autoUpdate" @update:IsOn="settings.autoUpdate = $event" />
             <TextBlock class="ad-hint" Text="仅安装通过签名验证的 Windows 更新。" FontSize="12" />
@@ -52,7 +52,7 @@
             </div>
           </template>
           <template v-else>
-            <TextBlock class="ad-hint" Text="此试用版尚未配置自动更新，可在 GitHub 查看已发布的版本。" FontSize="12" />
+            <TextBlock class="ad-hint" Text="请在 GitHub 发布页查看最新正式版并下载更新。" FontSize="12" />
             <div class="ad-row">
               <Button Content="查看 GitHub 发布页" @Click="openReleases" />
             </div>
