@@ -1,0 +1,31 @@
+name: Native Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/slint-native]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt,clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: Package portable and checksum
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release/portable | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/autoduty.exe release/portable/AutoDuty.exe
+          Compress-Archive -Path release/portable/* -DestinationPath release/AutoDuty-Portable.zip
+          Get-FileHash release/AutoDuty-Portable.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content release/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AutoDuty-native-windows-x64
+          path: release/

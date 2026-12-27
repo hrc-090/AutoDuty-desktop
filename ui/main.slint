@@ -1,0 +1,32 @@
+import { VerticalBox, HorizontalBox, Button } from "std-widgets.slint";
+export component MainWindow inherits Window {
+    title: "AutoDuty"; width: 1100px; height: 720px; min-width: 760px; min-height: 520px; background: #f7f7f9;
+    in property <string> page: "首页"; in property <string> today: "加载中…"; in property <string> tomorrow: "加载中…";
+    in property <string> next-send: "未启用"; in property <string> preview: "正在读取值日安排…";
+    in property <string> status: "自动发送已停止"; in property <string> result: "暂无发送记录"; in property <string> message: "";
+    callback navigate(string); callback preview-requested(); callback send-requested();
+    VerticalBox { padding: 0px;
+        HorizontalBox { height: 64px; padding-left: 24px; background: #ffffff;
+            Text { text: "AutoDuty"; font-size: 22px; font-weight: 700; color: #1a1a1a; vertical-alignment: center; }
+            Text { text: "值日与通知控制台"; color: #666b76; vertical-alignment: center; padding-left: 16px; }
+        }
+        HorizontalBox {
+            Rectangle { width: 220px; background: #ffffff; padding: 16px; VerticalBox { spacing: 6px;
+                for item in ["首页", "值日安排", "别名管理", "发送记录", "系统设置"] : Button { text: item; height: 44px; clicked => { navigate(item); } }
+                Rectangle { height: 1px; background: #e4e5e8; } Text { text: "Rust + Slint"; color: #777b85; font-size: 12px; horizontal-alignment: center; }
+            }}
+            Rectangle { background: #f7f7f9; padding: 28px;
+                if page == "首页": VerticalBox { spacing: 18px;
+                    Text { text: "首页"; font-size: 28px; font-weight: 700; color: #1a1a1a; }
+                    HorizontalBox { spacing: 14px; height: 108px; Card { title: "今日值日"; value: today; } Card { title: "明日值日"; value: tomorrow; } Card { title: "下一次自动发送"; value: next-send; } }
+                    HorizontalBox { spacing: 14px; height: 260px;
+                        Rectangle { background: #ffffff; border-radius: 12px; padding: 20px; VerticalBox { spacing: 10px; Text { text: "消息实时预览"; font-size: 18px; font-weight: 600; } Text { text: preview; color: #42454d; wrap: word-wrap; } } }
+                        Rectangle { width: 300px; background: #ffffff; border-radius: 12px; padding: 20px; VerticalBox { spacing: 12px; Text { text: "发送控制"; font-size: 18px; font-weight: 600; } Text { text: status; color: #60646d; } Button { text: "刷新预览"; clicked => { preview-requested(); } } Button { text: "手动发送"; clicked => { send-requested(); } } Text { text: result; color: #246b3b; wrap: word-wrap; } } }
+                    } if message != "": Text { text: message; color: #b3261e; }
+                }
+                if page != "首页": VerticalBox { spacing: 16px; Text { text: page; font-size: 28px; font-weight: 700; } Text { text: "该功能使用同一 Rust 业务服务，数据保存在本机并兼容既有文件。"; color: #555a64; } }
+            }
+        }
+    }
+}
+component Card inherits Rectangle { in property <string> title; in property <string> value; background: #ffffff; border-radius: 12px; padding: 16px; VerticalBox { spacing: 8px; Text { text: title; color: #686c76; } Text { text: value; font-size: 18px; font-weight: 600; color: #1c1d20; } } }
