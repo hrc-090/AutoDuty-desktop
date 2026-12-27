@@ -181,7 +181,10 @@ fn launch(source: Option<Source>) {
             rt.spawn_blocking(move || deliver(s, w, None, src));
         } else {
             ui(w, |w| {
-                let _ = w.show();
+                if let Err(e) = w.show() {
+                    error(&format!("无法恢复主窗口：{e}"));
+                    return;
+                }
                 w.window().set_minimized(false);
                 w.invoke_action("preview".into());
             });
@@ -307,7 +310,51 @@ pub fn install(s: Arc<Service>, w: Ui) -> Result<bool> {
     }
     Ok(argument() == "--autostart" && cfg.start_hidden)
 }
+pub fn tray_ready() -> bool {
+    HANDLE_ID.load(Ordering::Relaxed) != 0
+}
+pub fn remote_or_basic() -> bool {
+    use windows::Win32::Graphics::Gdi::{
+        DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAY_DEVICEW, EnumDisplayDevicesW,
+    };
+    unsafe {
+        if GetSystemMetrics(SM_REMOTESESSION) != 0 {
+            return true;
+        }
+        let mut device = DISPLAY_DEVICEW {
+            cb: size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        for i in 0..32 {
+            if !EnumDisplayDevicesW(PCWSTR::null(), i, &mut device, 0).as_bool() {
+                break;
+            }
+            if device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE
+                != windows::Win32::Graphics::Gdi::DISPLAY_DEVICE_STATE_FLAGS(0)
+            {
+                let name = String::from_utf16_lossy(&device.DeviceString).to_ascii_lowercase();
+                return [
+                    "basic display",
+                    "remote display",
+                    "基本显示",
+                    "远程显示",
+                    "qxl",
+                    "virtio",
+                    "virtualbox",
+                    "vmware",
+                    "hyper-v",
+                ]
+                .iter()
+                .any(|s| name.contains(s));
+            }
+        }
+        true
+    }
+}
 pub fn remove() {
+    if !tray_ready() {
+        return;
+    }
     let h = HWND(HANDLE_ID.load(Ordering::Relaxed) as _);
     unsafe {
         let _ = Shell_NotifyIconW(NIM_DELETE, &icon(h));

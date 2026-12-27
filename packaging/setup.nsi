@@ -7,6 +7,8 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 !define MUI_ICON "..\icons\icon.ico"
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\AutoDuty.exe"
+!insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
@@ -16,6 +18,8 @@ Section
  File "..\release\NOTICE.txt"
  WriteUninstaller "$INSTDIR\Uninstall.exe"
  CreateShortcut "$SMPROGRAMS\AutoDuty 原生测试版.lnk" "$INSTDIR\AutoDuty.exe"
+ CreateShortcut "$SMPROGRAMS\AutoDuty 软件渲染模式.lnk" "$INSTDIR\AutoDuty.exe" "--software"
+ CreateShortcut "$DESKTOP\AutoDuty 原生测试版.lnk" "$INSTDIR\AutoDuty.exe"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AutoDutyNative" "DisplayName" "AutoDuty 原生测试版"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AutoDutyNative" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
@@ -27,6 +31,8 @@ Section "Uninstall"
  StrCmp $0 '"$INSTDIR\AutoDuty.exe" "%1"' 0 +2
  DeleteRegKey HKCU "Software\Classes\duty"
  Delete "$SMPROGRAMS\AutoDuty 原生测试版.lnk"
+ Delete "$SMPROGRAMS\AutoDuty 软件渲染模式.lnk"
+ Delete "$DESKTOP\AutoDuty 原生测试版.lnk"
  Delete "$INSTDIR\AutoDuty.exe"
  Delete "$INSTDIR\NOTICE.txt"
  Delete "$INSTDIR\Uninstall.exe"

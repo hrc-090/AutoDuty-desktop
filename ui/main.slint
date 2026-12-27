@@ -130,7 +130,7 @@ export component MainWindow inherits Window {
                     Button {text:"粘贴";clicked=>{root.action("paste");}}
                 }
                 Panel {clip:true;
-                    Rectangle {x:46px;height:36px;clip:true;
+                    Rectangle {x:46px;y:0px;height:36px;clip:true;
                         for col[j] in root.columns: Rectangle {x:grid.content-x + col.offset*1px;width:col.size*1px;
                             Text {x:8px;width:parent.width - 15px;text:col.name;font-weight:600;overflow:elide;}
                             Rectangle {x:parent.width - 1px;width:1px;background:Palette.alternate-background;}

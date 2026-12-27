@@ -534,6 +534,18 @@ fn start() -> Result<()> {
     if instance.is_none() {
         return Ok(());
     }
+    let safe = std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--software");
+    #[cfg(windows)]
+    let safe = safe || (std::env::var_os("SLINT_BACKEND").is_none() && desktop::remote_or_basic());
+    if safe {
+        slint::BackendSelector::new()
+            .backend_name("winit".into())
+            .renderer_name("software".into())
+            .select()
+            .map_err(err)?;
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_time()
@@ -599,6 +611,10 @@ fn start() -> Result<()> {
             w.set_history(ModelRc::default());
             w.set_confirm("".into());
         }
+        #[cfg(windows)]
+        if !desktop::tray_ready() {
+            let _ = slint::quit_event_loop();
+        }
         slint::CloseRequestResponse::HideWindow
     });
     let handle = runtime.handle().clone();
@@ -616,13 +632,17 @@ fn start() -> Result<()> {
             .ok()
             .and_then(|v| serde_json::from_slice::<[i32; 4]>(&v).ok());
         #[cfg(windows)]
-        let hidden = desktop::install(s.clone(), weak.clone())?;
+        let hidden = desktop::install(s.clone(), weak.clone()).unwrap_or_else(|e| {
+            message(&weak, format!("系统托盘不可用，关闭窗口将退出程序。{e}"));
+            false
+        });
         #[cfg(not(windows))]
         let hidden = false;
         let service = s.clone();
         ui(&weak, move |w| {
             configure(&w, &service);
-            if let Some([x, y, a, b]) = geometry
+            if !safe
+                && let Some([x, y, a, b]) = geometry
                 && a >= 800
                 && b >= 560
                 && x >= 0
@@ -633,7 +653,15 @@ fn start() -> Result<()> {
                 w.window().set_position(slint::PhysicalPosition::new(x, y));
             }
             if !hidden {
-                let _ = w.show();
+                if let Err(e) = w.show() {
+                    #[cfg(windows)]
+                    desktop::error(&format!(
+                        "无法显示主窗口：{e}。请尝试开始菜单中的软件渲染模式。"
+                    ));
+                    eprintln!("{e}");
+                    let _ = slint::quit_event_loop();
+                    return;
+                }
                 w.invoke_action("preview".into());
             }
             #[cfg(windows)]
@@ -699,6 +727,16 @@ fn fs_write(path: &std::path::Path, v: [i32; 4]) -> Result<()> {
     std::fs::write(path, serde_json::to_vec(&v).map_err(err)?).map_err(err)
 }
 fn main() {
+    #[cfg(windows)]
+    std::panic::set_hook(Box::new(|info| {
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        desktop::error(&format!(
+            "程序发生异常 {location}。请尝试开始菜单中的软件渲染模式。"
+        ));
+    }));
     if let Err(e) = start() {
         eprintln!("{e}");
         #[cfg(windows)]
