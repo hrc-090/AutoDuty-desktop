@@ -44,3 +44,4 @@ updates/
 app.new.asar
 static-server.cjs
 frontend/dist/
+/target
