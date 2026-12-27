@@ -1,32 +1,210 @@
-import { VerticalBox, HorizontalBox, Button } from "std-widgets.slint";
+import { Button, LineEdit, TextEdit, ComboBox, CheckBox, ScrollView, ListView, Palette, AboutSlint } from "std-widgets.slint";
+export struct Column { name:string, size:int, offset:int }
+export struct Row { number:int, cells:[string] }
+component Panel inherits Rectangle {
+    background: Palette.control-background;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Palette.foreground.transparentize(0.9);
+}
+component Hint inherits Text { color: Palette.foreground.transparentize(0.32); font-size:13px; overflow:elide; }
+component Heading inherits Text { font-weight:600; font-size:17px; overflow:elide; }
 export component MainWindow inherits Window {
-    title: "AutoDuty"; width: 1100px; height: 720px; min-width: 760px; min-height: 520px; background: #f7f7f9;
-    in property <string> page: "首页"; in property <string> today: "加载中…"; in property <string> tomorrow: "加载中…";
-    in property <string> next-send: "未启用"; in property <string> preview: "正在读取值日安排…";
-    in property <string> status: "自动发送已停止"; in property <string> result: "暂无发送记录"; in property <string> message: "";
-    callback navigate(string); callback preview-requested(); callback send-requested();
-    VerticalBox { padding: 0px;
-        HorizontalBox { height: 64px; padding-left: 24px; background: #ffffff;
-            Text { text: "AutoDuty"; font-size: 22px; font-weight: 700; color: #1a1a1a; vertical-alignment: center; }
-            Text { text: "值日与通知控制台"; color: #666b76; vertical-alignment: center; padding-left: 16px; }
-        }
-        HorizontalBox {
-            Rectangle { width: 220px; background: #ffffff; padding: 16px; VerticalBox { spacing: 6px;
-                for item in ["首页", "值日安排", "别名管理", "发送记录", "系统设置"] : Button { text: item; height: 44px; clicked => { navigate(item); } }
-                Rectangle { height: 1px; background: #e4e5e8; } Text { text: "Rust + Slint"; color: #777b85; font-size: 12px; horizontal-alignment: center; }
-            }}
-            Rectangle { background: #f7f7f9; padding: 28px;
-                if page == "首页": VerticalBox { spacing: 18px;
-                    Text { text: "首页"; font-size: 28px; font-weight: 700; color: #1a1a1a; }
-                    HorizontalBox { spacing: 14px; height: 108px; Card { title: "今日值日"; value: today; } Card { title: "明日值日"; value: tomorrow; } Card { title: "下一次自动发送"; value: next-send; } }
-                    HorizontalBox { spacing: 14px; height: 260px;
-                        Rectangle { background: #ffffff; border-radius: 12px; padding: 20px; VerticalBox { spacing: 10px; Text { text: "消息实时预览"; font-size: 18px; font-weight: 600; } Text { text: preview; color: #42454d; wrap: word-wrap; } } }
-                        Rectangle { width: 300px; background: #ffffff; border-radius: 12px; padding: 20px; VerticalBox { spacing: 12px; Text { text: "发送控制"; font-size: 18px; font-weight: 600; } Text { text: status; color: #60646d; } Button { text: "刷新预览"; clicked => { preview-requested(); } } Button { text: "手动发送"; clicked => { send-requested(); } } Text { text: result; color: #246b3b; wrap: word-wrap; } } }
-                    } if message != "": Text { text: message; color: #b3261e; }
+    title:"AutoDuty"; icon:@image-url("../icons/icon.png");
+    preferred-width:1000px; preferred-height:680px; min-width:800px; min-height:560px;
+    background:Palette.alternate-background; default-font-size:14px;
+    in-out property <int> page;
+    in property <string> today; in property <string> tomorrow;
+    in property <string> schedule; in property <string> latest;
+    in-out property <string> date; in-out property <string> template;
+    in property <string> preview; in property <string> target;
+    in-out property <bool> ready; in-out property <string> message;
+    in-out property <string> url; in-out property <string> hour;
+    in-out property <bool> automatic; in-out property <bool> startup;
+    in-out property <bool> hidden; in-out property <bool> protocol;
+    in-out property <bool> updates; in-out property <int> theme;
+    in property <[string]> history; in-out property <int> filter;
+    in property <[Row]> rows; in property <[Column]> columns;
+    in property <int> total; in property <int> span; in property <int> base;
+    in-out property <int> r; in-out property <int> c;
+    in-out property <string> cell; in-out property <string> query;
+    in-out property <string> days:"12345"; in-out property <string> extent:"1:1";
+    in-out property <length> scroll; in-out property <int> count:20;
+    in-out property <string> confirm;
+    in-out property <string> question;
+    callback action(string);
+    callback resize(int,int);
+    callback view(int,int);
+    function ask(cmd:string, prompt:string){confirm=cmd;question=prompt;}
+    function refresh(){ready=false;action("preview");}
+    changed theme => { Palette.color-scheme=theme==1?ColorScheme.light:theme==2?ColorScheme.dark:ColorScheme.unknown; }
+    property <[string]> pages:["首页","值日安排","别名管理","发送记录","系统设置"];
+    HorizontalLayout {
+        Rectangle {
+            width:158px;
+            VerticalLayout { padding:14px; spacing:6px;
+                HorizontalLayout { height:68px; spacing:8px;
+                    Image { source:@image-url("../icons/icon.png"); width:28px; image-fit:contain; }
+                    Text { text:"AutoDuty";font-size:19px;font-weight:700; }
                 }
-                if page != "首页": VerticalBox { spacing: 16px; Text { text: page; font-size: 28px; font-weight: 700; } Text { text: "该功能使用同一 Rust 业务服务，数据保存在本机并兼容既有文件。"; color: #555a64; } }
+                for item[i] in root.pages: Rectangle {
+                    height:42px;border-radius:6px;
+                    background:root.page==i?Palette.foreground.transparentize(0.92):nav.has-hover?Palette.foreground.transparentize(0.95):transparent;
+                    animate background {duration:120ms;}
+                    Rectangle {x:0;y:12px;width:3px;height:18px;background:root.page==i?Palette.accent-background:transparent;border-radius:2px;}
+                    Text {x:18px;text:item;font-weight:root.page==i?600:400;}
+                    nav:=TouchArea {clicked=>{if(root.page!=i){root.page=i;root.scroll=0px;root.query="";root.cell="";root.r=0;root.c=0;root.action("page");}}}
+                }
+                Rectangle {}
+                Hint { text:"2.1  ·  测试版";horizontal-alignment:center;height:30px; }
+            }
+        }
+        VerticalLayout {padding:20px;spacing:12px;
+            HorizontalLayout {height:38px;
+                Text {text:root.pages[root.page];font-size:26px;font-weight:650;}
+                Hint {text:root.schedule;horizontal-alignment:right;}
+            }
+            if root.page==0: VerticalLayout {spacing:12px;
+                HorizontalLayout {height:112px;spacing:12px;
+                    for name[i] in ["今日值日","明日值日"]:Panel {
+                        VerticalLayout {padding:16px;spacing:6px;
+                            Hint {text:name;height:18px;color:Palette.accent-background;}
+                            Text {text:i==0?root.today:root.tomorrow;wrap:word-wrap;overflow:elide;font-weight:600;}
+                        }
+                    }
+                }
+                Panel {VerticalLayout {padding:16px;spacing:10px;
+                    HorizontalLayout {height:34px;spacing:10px;
+                        Heading {text:"消息预览   "+root.target;}
+                        LineEdit {text<=>root.date;placeholder-text:"自动日期或 YYYY-MM-DD";width:205px;edited(t)=>{root.refresh();}}
+                        Button {text:"刷新";clicked=>{root.refresh();}}
+                    }
+                    TextEdit {text:root.preview;read-only:true;wrap:word-wrap;vertical-stretch:2;}
+                    Hint {text:"消息模板    ·    使用 {表头} 引用值，留空使用默认模板";height:18px;}
+                    TextEdit {text<=>root.template;edited(t)=>{root.refresh();} vertical-stretch:1;}
+                    HorizontalLayout {height:34px;spacing:8px;
+                        Hint {text:root.latest;}
+                        Button {text:"保存模板";clicked=>{root.action("template");}}
+                        Button {text:"手动发送";primary:true;enabled:root.ready;clicked=>{root.ask("send","确认发送 "+root.target+" 的消息？\n"+root.preview);}}
+                    }
+                }}
+            }
+            if root.page==1 || root.page==2: VerticalLayout {spacing:8px;
+                HorizontalLayout {height:34px;spacing:6px;
+                    Button {text:"保存";primary:true;clicked=>{root.action("save");}}
+                    Button {text:"导入";clicked=>{root.ask("import","导入将替换当前表格和草稿，仅保留第一张工作表的值。");}}
+                    Button {text:"打开文件";clicked=>{root.action("open");}}
+                    Button {text:"重载";clicked=>{root.ask("reload","放弃此表草稿，重新读取磁盘文件？");}}
+                    Button {text:"撤销";clicked=>{root.action("undo");}}
+                    Button {text:"重做";clicked=>{root.action("redo");}}
+                    Button {text:"添加行";clicked=>{root.action("add");}}
+                    Button {text:"删除行";clicked=>{root.action("delete");}}
+                    Rectangle {}
+                }
+                HorizontalLayout {spacing:6px;height:34px;
+                    LineEdit {text<=>root.query;placeholder-text:"关键词或 #行号";accepted(t)=>{root.action("find");}}
+                    Button {text:"筛选";clicked=>{root.action("find");}}
+                    Button {text:"全部";clicked=>{root.query="";root.action("find");}}
+                    if root.page==1:LineEdit {width:86px;text<=>root.days;placeholder-text:"周一至七";}
+                    if root.page==1:Button {text:"分配日期";clicked=>{root.ask("assign","保存草稿并按星期 "+root.days+" 分配日期？1 为周一，7 为周日。");}}
+                    if root.page==1:Button {text:"填充姓名";clicked=>{root.ask("fill","保存草稿并填充可确定的姓名？");}}
+                }
+                HorizontalLayout {spacing:6px;height:34px;
+                    Hint {text:"行 "+(root.r+1)+"  列 "+(root.c+1);width:104px;}
+                    edit:=LineEdit {text<=>root.cell;placeholder-text:"选择单元格后编辑";edited(t)=>{root.action("edit");}
+                        key-pressed(e)=>{
+                            if(e.modifiers.control){
+                                if(e.text=="s"){root.action("save");return accept;}
+                                if(e.text=="v"){root.action("paste");return accept;}
+                                if(e.text=="c"){root.action("copy");return accept;}
+                                if(e.text=="z"){root.action("undo");return accept;}
+                                if(e.text=="y"){root.action("redo");return accept;}
+                            }
+                            if(e.text==Key.Return){root.action(e.modifiers.shift?"up":"down");return accept;}
+                            return reject;
+                        }
+                    }
+                    Hint {text:"复制行:列";width:66px;}
+                    LineEdit {text<=>root.extent;width:66px;}
+                    Button {text:"复制";clicked=>{root.action("copy");}}
+                    Button {text:"粘贴";clicked=>{root.action("paste");}}
+                }
+                Panel {clip:true;
+                    Rectangle {x:46px;height:36px;clip:true;
+                        for col[j] in root.columns: Rectangle {x:grid.content-x + col.offset*1px;width:col.size*1px;
+                            Text {x:8px;width:parent.width - 15px;text:col.name;font-weight:600;overflow:elide;}
+                            Rectangle {x:parent.width - 1px;width:1px;background:Palette.alternate-background;}
+                            drag:=TouchArea {x:parent.width - 7px;width:10px;mouse-cursor:ew-resize;
+                                moved=>{if(self.pressed){root.resize(j,round(col.size+(self.mouse-x - self.pressed-x)/1px));}}
+                            }
+                        }
+                    }
+                    grid:=ScrollView {y:36px;height:parent.height - 36px;
+                        content-height:max(self.visible-height,root.total*34px);
+                        content-width:max(self.visible-width,46px + root.span*1px);
+                        content-y<=>root.scroll;
+                        property <int> first:max(0,floor(-root.scroll/34px)-2);
+                        property <int> needed:ceil(self.visible-height/34px)+5;
+                        changed first=>{root.view(self.first,self.needed);}
+                        changed needed=>{root.count=self.needed;root.view(self.first,self.needed);}
+                        for row[i] in root.rows: Rectangle {y:(root.base+i)*34px;height:34px;width:grid.content-width;
+                            background:mod(i+root.base,2)==0?Palette.background:Palette.alternate-background;
+                            for col[j] in root.columns:Rectangle {x:46px + col.offset*1px;width:col.size*1px;
+                                background:root.r==row.number && root.c==j?Palette.accent-background.transparentize(0.8):transparent;
+                                Text {x:8px;width:parent.width - 12px;text:row.cells[j];overflow:elide;}
+                                TouchArea {clicked=>{root.r=row.number;root.c=j;root.cell=row.cells[j];edit.focus();edit.select-all();}}
+                            }
+                            Rectangle {x:-grid.content-x;width:46px;background:Palette.background;
+                                Hint {text:row.number+1;horizontal-alignment:center;}
+                            }
+                        }
+                    }
+                }
+                Hint {text:"共 "+root.total+" 行    ·    编辑栏支持 Ctrl + S / Z / Y / C / V    ·    发送仅读取已保存的表格";height:20px;}
+            }
+            if root.page==3:VerticalLayout {spacing:10px;
+                ComboBox {model:["全部记录","发送成功","发送失败"];current-index<=>root.filter;selected(t)=>{root.action("history");}}
+                if root.history.length==0:Hint {text:"暂无符合条件的发送记录";horizontal-alignment:center;}
+                ListView {for entry in root.history: Panel {height:54px;Text {x:12px;width:parent.width - 24px;text:entry;wrap:word-wrap;}}}
+            }
+            if root.page==4:Panel {VerticalLayout {padding:18px;spacing:12px;
+                Heading {text:"通知与排班";height:26px;}
+                LineEdit {text<=>root.url;placeholder-text:"接收地址（HTTP 或 HTTPS）";}
+                HorizontalLayout {spacing:10px;height:34px;
+                    CheckBox {text:"定时发送";checked<=>root.automatic;}
+                    Text {text:"交接整点（0–23）";}
+                    LineEdit {width:70px;text<=>root.hour;}
+                    ComboBox {model:["跟随系统","浅色","深色"];current-index<=>root.theme;}
+                }
+                HorizontalLayout {height:32px;spacing:10px;
+                    CheckBox {text:"开机启动";checked<=>root.startup;}
+                    CheckBox {text:"启动到托盘";checked<=>root.hidden;}
+                    CheckBox {text:"注册 duty:// 协议";checked<=>root.protocol;}
+                }
+                CheckBox {text:"启动时检查更新";checked<=>root.updates;}
+                HorizontalLayout {height:34px;spacing:8px;
+                    Button {text:"保存设置";primary:true;clicked=>{root.action("settings");}}
+                    Button {text:"检查更新";clicked=>{root.action("update");}}
+                    Button {text:"下载页面";clicked=>{root.action("download");}}
+                    Rectangle {}
+                    Button {text:"退出程序";clicked=>{root.action("quit");}}
+                }
+                Rectangle {}
+                AboutSlint {}
+            }}
+            Text {text:root.message;height:38px;wrap:word-wrap;overflow:elide;color:Palette.accent-background;}
+        }
+    }
+    if root.confirm!="":Rectangle {background:#0006;TouchArea {}
+        Panel {width:500px;height:300px;background:Palette.background;
+            VerticalLayout {padding:24px;spacing:14px;
+                Heading {text:"请确认操作";height:26px;}
+                TextEdit {text:root.question;read-only:true;wrap:word-wrap;}
+                HorizontalLayout {height:34px;spacing:12px;
+                    Button {text:"取消";clicked=>{root.confirm="";}}
+                    Button {text:"确认";primary:true;clicked=>{root.action(root.confirm);root.confirm="";}}
+                }
             }
         }
     }
 }
-component Card inherits Rectangle { in property <string> title; in property <string> value; background: #ffffff; border-radius: 12px; padding: 16px; VerticalBox { spacing: 8px; Text { text: title; color: #686c76; } Text { text: value; font-size: 18px; font-weight: 600; color: #1c1d20; } } }

@@ -12,11 +12,13 @@ publish=false
 autoduty-core={path="core"}
 chrono="0.4"
 serde_json="1"
+serde={version="1",features=["derive"]}
 slint={version="1.19.1",default-features=false,features=["std","backend-winit-x11","renderer-femtovg","renderer-software","software-renderer-systemfonts","compat-1-18"]}
 tokio={version="1",features=["rt-multi-thread","time","sync"]}
 tracing="0.1"
 tracing-subscriber="0.3"
 open="5"
+arboard={version="3",default-features=false}
 notify="8"
 reqwest={version="0.13",default-features=false,features=["blocking","native-tls","json"]}
 tempfile="3"
@@ -31,3 +33,5 @@ windows={version="0.62",features=["Win32_UI_WindowsAndMessaging","Win32_UI_Shell
 [profile.release]
 strip=true
 opt-level="s"
+[profile.dev]
+debug=0

@@ -269,11 +269,13 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 name = "autoduty"
 version = "2.1.0-beta.1"
 dependencies = [
+ "arboard",
  "autoduty-core",
  "chrono",
  "notify",
  "open",
  "reqwest",
+ "serde",
  "serde_json",
  "slint",
  "slint-build",

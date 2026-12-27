@@ -15,16 +15,21 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: rustfmt,clippy
       - run: cargo fmt --all -- --check
-      - run: cargo test --workspace
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo build --release --target x86_64-pc-windows-msvc
-      - name: Package portable and checksum
+      - run: cargo test --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      - name: Package and checksum
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force release/portable | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/autoduty.exe release/portable/AutoDuty.exe
-          Compress-Archive -Path release/portable/* -DestinationPath release/AutoDuty-Portable.zip
-          Get-FileHash release/AutoDuty-Portable.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content release/SHA256SUMS.txt
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/autoduty.exe release/AutoDuty.exe
+          python packaging/licenses.py x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'License collection failed' }
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y }
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/setup.nsi
+          if ($LASTEXITCODE) { throw 'Installer build failed' }
+          Compress-Archive -Path release/AutoDuty.exe,release/NOTICE.txt -DestinationPath release/AutoDuty-Portable-x64.zip
+          Get-FileHash release/*.zip,release/*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content release/SHA256SUMS.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: AutoDuty-native-windows-x64
