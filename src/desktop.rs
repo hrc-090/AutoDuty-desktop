@@ -181,7 +181,9 @@ fn launch(source: Option<Source>) {
             rt.spawn_blocking(move || deliver(s, w, None, src));
         } else {
             ui(w, |w| {
+                crate::log_file("请求恢复主窗口");
                 if let Err(e) = w.show() {
+                    crate::log_file(format!("恢复主窗口失败：{e}"));
                     error(&format!("无法恢复主窗口：{e}"));
                     return;
                 }
@@ -304,6 +306,7 @@ pub fn install(s: Arc<Service>, w: Ui) -> Result<bool> {
     });
     let id = rx.recv().map_err(err)??;
     HANDLE_ID.store(id, Ordering::Relaxed);
+    crate::log_file("系统托盘已就绪");
     if send_arg() && cfg.register_protocol {
         launch(Some(Source::Protocol));
         return Ok(true);
