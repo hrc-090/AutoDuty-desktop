@@ -20,7 +20,7 @@ pub fn target_date(now: NaiveDateTime, switch_hour: u8) -> NaiveDate {
     }
 }
 
-pub(crate) fn manual_date(value: &str) -> Result<NaiveDate> {
+pub fn manual_date(value: &str) -> Result<NaiveDate> {
     NaiveDate::parse_from_str(value, "%Y-%m-%d")
         .ok()
         .filter(|d| d.year() >= 1000 && d.year() <= 9999 && d.to_string() == value)

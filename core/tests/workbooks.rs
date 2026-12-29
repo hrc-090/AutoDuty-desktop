@@ -387,3 +387,38 @@ fn import_serials_only_in_date_column_then_import_undated_names() {
     assert!(import().is_err());
     assert_eq!(b.version(DUTY).unwrap(), id);
 }
+
+#[test]
+fn resolving_a_name_preserves_separators_and_rejects_stale_or_invalid_selections() {
+    let item = autoduty_core::Ambiguity {
+        line: 2,
+        col: 1,
+        original: "zs".into(),
+        names: vec!["张三".into(), "赵四".into()],
+    };
+    assert_eq!(
+        item.replacement("zs， 李四、xzs, zs\tzs", "赵四").unwrap(),
+        "赵四， 李四、xzs, 赵四\t赵四"
+    );
+    assert!(item.replacement("zs", "李四").is_err());
+    assert!(item.replacement("xzs", "赵四").is_err());
+}
+
+#[test]
+fn dashboard_uses_one_snapshot_but_subsequent_previews_recheck_both_books() {
+    let (_dir, service) = fixture();
+    let books = &service.workbooks;
+    let day = "2026-06-01".parse().unwrap();
+    save(books, DUTY, table(HEADERS, &[&["2026-06-01", "zs"]]));
+    let roster = books.roster().unwrap();
+    assert_eq!(roster.preview(day, "").duty_text.unwrap(), "扫地：张三");
+    save(books, ALIAS, table(&["中文名", "别名"], &[&["赵四", "zs"]]));
+    assert_eq!(roster.preview(day, "{值日生}").duty_text.unwrap(), "张三");
+    assert_eq!(
+        books.roster().unwrap().preview(day, "").duty_text.unwrap(),
+        "扫地：赵四"
+    );
+    save(books, DUTY, table(HEADERS, &[&["2026-06-02", "zs"]]));
+    assert!(books.roster().unwrap().preview(day, "").duty_text.is_none());
+    assert_eq!(roster.preview(day, "{扫地}").duty_text.unwrap(), "张三");
+}

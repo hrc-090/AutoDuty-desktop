@@ -6,7 +6,7 @@ use crate::{
 use chrono::{Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -105,7 +105,39 @@ impl EditResult {
 struct Cached {
     snapshot: Snapshot,
     aliases: Aliases,
+    recent: Mutex<VecDeque<(NaiveDate, Result<usize>)>>,
 }
+
+/// A consistent, read-only pair of workbooks for rendering several previews.
+/// Delivery always acquires a fresh pair and rechecks file contents.
+pub struct Roster {
+    duty: Arc<Cached>,
+    aliases: Arc<Cached>,
+}
+
+impl Roster {
+    pub fn preview(&self, target: NaiveDate, template: &str) -> Preview {
+        let table = &self.duty.snapshot.table;
+        let assignment = {
+            // Typing a template should not rescan all dates on every keystroke.
+            // A new file hash creates a new Cached instance with an empty index.
+            let mut recent = self.duty.recent.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((_, value)) = recent.iter().find(|(date, _)| *date == target) {
+                value.clone()
+            } else {
+                let value = table.assignment(target);
+                recent.push_front((target, value.clone()));
+                recent.truncate(8);
+                value
+            }
+        };
+        match assignment {
+            Ok(i) => table.preview_row(i, &self.aliases.aliases, target, template),
+            Err(reason) => Preview::unavailable(target, reason),
+        }
+    }
+}
+
 type Cache = HashMap<Kind, Arc<Cached>>;
 
 pub struct Workbooks {
@@ -172,7 +204,11 @@ impl Workbooks {
             table,
             version: id,
         };
-        let cached = Arc::new(Cached { snapshot, aliases });
+        let cached = Arc::new(Cached {
+            snapshot,
+            aliases,
+            recent: Mutex::default(),
+        });
         cache.insert(kind, cached.clone());
         Ok(cached)
     }
@@ -182,15 +218,16 @@ impl Workbooks {
         Ok(self.load(&mut cache, kind)?.snapshot.clone())
     }
 
-    pub(crate) fn preview(&self, target: NaiveDate, template: &str) -> Result<Preview> {
+    pub fn roster(&self) -> Result<Roster> {
         let mut cache = self.cache.lock().map_err(|_| "读取表格失败")?;
-        let duty = self.load(&mut cache, Kind::Duty)?;
-        let aliases = self.load(&mut cache, Kind::Alias)?;
-        drop(cache);
-        Ok(duty
-            .snapshot
-            .table
-            .preview(&aliases.aliases, target, template))
+        Ok(Roster {
+            duty: self.load(&mut cache, Kind::Duty)?,
+            aliases: self.load(&mut cache, Kind::Alias)?,
+        })
+    }
+
+    pub(crate) fn preview(&self, target: NaiveDate, template: &str) -> Result<Preview> {
+        Ok(self.roster()?.preview(target, template))
     }
 
     pub fn apply(

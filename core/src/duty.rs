@@ -15,9 +15,38 @@ pub struct Table {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Ambiguity {
     pub line: usize, // Excel line, including the header
-    pub col: usize,  // original zero-based column before the UI sorts date first
+    pub col: usize,  // zero-based column
     pub original: String,
     pub names: Vec<String>,
+}
+
+fn separator(c: char) -> bool {
+    matches!(c, ',' | '，' | '、') || c.is_whitespace()
+}
+
+impl Ambiguity {
+    /// Prepare a single cell edit, preserving every separator and unrelated name.
+    /// The UI journals the result just like a manually typed replacement.
+    pub fn replacement(&self, current: &str, selected: &str) -> Result<String> {
+        if !self.names.iter().any(|name| name == selected) {
+            return Err("请选择列表中的姓名".into());
+        }
+        let mut result = String::with_capacity(current.len());
+        let mut found = false;
+        for part in current.split_inclusive(separator) {
+            let token = part.trim_end_matches(separator);
+            if token == self.original {
+                found = true;
+                result.push_str(selected);
+                result.push_str(&part[token.len()..]);
+            } else {
+                result.push_str(part);
+            }
+        }
+        found
+            .then_some(result)
+            .ok_or("单元格内容已变化，请重新填充姓名".into())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -96,10 +125,7 @@ impl Aliases {
             }
             let mut changed = false;
             let mut resolved = Vec::new();
-            for word in value
-                .split(|c: char| matches!(c, ',' | '，' | '、') || c.is_whitespace())
-                .filter(|s| !s.is_empty())
-            {
+            for word in value.split(separator).filter(|s| !s.is_empty()) {
                 let mut replacement = word;
                 if let Some(names) = self.0.get(&word.to_lowercase())
                     && !names.iter().any(|n| n == word)
@@ -229,34 +255,39 @@ impl Table {
         Ok(())
     }
 
-    pub(crate) fn preview(&self, aliases: &Aliases, target: NaiveDate, template: &str) -> Preview {
-        let Some(index) = self.date_index() else {
-            return Preview::unavailable(target, "未找到值日日期列");
-        };
+    /// Resolve a date independently of the template and aliases. Results are valid
+    /// only for this exact table, including the case of a missing/conflicting row.
+    pub(crate) fn assignment(&self, target: NaiveDate) -> Result<usize> {
+        let index = self.date_index().ok_or("未找到值日日期列")?;
         let mut found = None;
         for (i, row) in self.rows.iter().enumerate() {
             if row[index].is_empty() {
                 continue;
             }
-            let Some(span) = Span::parse(&row[index], target) else {
-                return Preview::unavailable(
-                    target,
-                    format!("第 {} 行日期无效，请检查表格", i + 2),
-                );
-            };
-            if span.contains(target) {
-                if let Some((line, _)) = found {
-                    return Preview::unavailable(
-                        target,
-                        format!("值日日期重叠，请检查第 {line}、{} 行", i + 2),
-                    );
-                }
-                found = Some((i + 2, row));
+            let span = Span::parse(&row[index], target)
+                .ok_or_else(|| format!("第 {} 行日期无效，请检查表格", i + 2))?;
+            if span.contains(target)
+                && let Some(previous) = found.replace(i)
+            {
+                return Err(format!(
+                    "值日日期重叠，请检查第 {}、{} 行",
+                    previous + 2,
+                    i + 2
+                ));
             }
         }
-        let Some((line, row)) = found else {
-            return Preview::unavailable(target, "当天没有值日安排");
-        };
+        found.ok_or("当天没有值日安排".into())
+    }
+
+    pub(crate) fn preview_row(
+        &self,
+        i: usize,
+        aliases: &Aliases,
+        target: NaiveDate,
+        template: &str,
+    ) -> Preview {
+        let line = i + 2;
+        let row = &self.rows[i];
         let mut resolved = row.clone();
         let choices = aliases.resolve(&self.headers, &mut resolved, line);
         if !choices.is_empty() {
