@@ -188,7 +188,7 @@ fn launch(source: Option<Source>) {
                     return;
                 }
                 w.window().set_minimized(false);
-                w.invoke_action("preview".into());
+                w.invoke_action(crate::Command::Preview);
             });
         }
     }

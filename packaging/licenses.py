@@ -11,6 +11,7 @@ def visit(key):
             visit(dep)
 visit(meta['resolve']['root'])
 with open('release/NOTICE.txt','w',encoding='utf8') as f:
+    print(Path("fonts/OFL.txt").read_text(encoding="utf8"), file=f)
     for p in meta['packages']:
         if p['id'] not in seen or not p['source']:
             continue

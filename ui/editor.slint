@@ -1,0 +1,195 @@
+import { Button, LineEdit, ComboBox, ScrollView, Palette } from "std-widgets.slint";
+import { Panel, Hint, Command } from "shared.slint";
+
+export struct Column { name: string, size: int, offset: int }
+export struct Row { number: int, cells: [string] }
+
+// The widget is recreated on navigation. The worker owns the complete sheet,
+// and publishes just the visible rows and a small overscan region here.
+export global Sheet {
+    in property <[Row]> rows;
+    in property <[Column]> columns;
+    in property <int> total;
+    in property <int> span;
+    in property <int> base;
+    in-out property <int> r;
+    in-out property <int> c;
+    in-out property <string> cell;
+    in-out property <string> query;
+    in-out property <string> extent: "1:1";
+    in-out property <length> scroll;
+    in-out property <int> count: 20;
+    in property <bool> dirty;
+    in property <bool> busy;
+    in property <string> conflict;
+    in property <string> choice;
+    in property <[string]> names;
+    in-out property <int> selected: -1;
+    callback resize(int, int);
+    callback view(int, int);
+}
+
+export component WorkbookPage inherits VerticalLayout {
+    in property <bool> duty;
+    in property <bool> active;
+    private property <bool> editable: active && !Sheet.busy && Sheet.conflict == "" && Sheet.columns.length > 0;
+    callback action(Command);
+    callback ask(Command, string);
+    spacing: 8px;
+
+    HorizontalLayout {
+        height: 34px;
+        spacing: 6px;
+        Button { text: "保存"; primary: true; enabled: root.editable; clicked => { root.action(Command.save); } }
+        Button { text: "导入"; enabled: root.editable; clicked => {
+            root.ask(Command.load-file, "导入将替换当前表格，原草稿将归档。只读取第一张工作表的值，请先备份原文件。");
+        } }
+        Button { text: "打开文件"; enabled: !Sheet.busy; clicked => { root.action(Command.open); } }
+        Button { text: "重载"; enabled: !Sheet.busy; clicked => {
+            root.ask(Command.reload, "归档当前草稿，重新读取磁盘中的 Excel 表格？");
+        } }
+        Button { text: "撤销"; enabled: root.editable; clicked => { root.action(Command.undo); } }
+        Button { text: "重做"; enabled: root.editable; clicked => { root.action(Command.redo); } }
+        Button { text: "添加行"; enabled: root.editable; clicked => { root.action(Command.add); } }
+        Button { text: "删除行"; enabled: root.editable && Sheet.total > 0; clicked => {
+            root.ask(Command.delete, "删除第 " + (Sheet.r + 1) + " 行？保存前可以撤销。");
+        } }
+        Rectangle {}
+    }
+
+    if Sheet.conflict != "": HorizontalLayout {
+        height: 36px;
+        spacing: 8px;
+        Hint { text: "Excel 已在外部更改。当前显示草稿，请核对两个版本。"; color: Palette.accent-background; }
+        Button { text: "读取 Excel"; enabled: !Sheet.busy; clicked => {
+            root.ask(Command.reload, "归档当前草稿并使用 Excel 中的内容？");
+        } }
+        Button { text: "用草稿覆盖"; enabled: !Sheet.busy && Sheet.dirty; clicked => {
+            root.ask(Command.overwrite, "将用当前草稿替换整张工作表。Excel 中的外部改动会丢失，确定继续？");
+        } }
+    }
+
+    HorizontalLayout {
+        height: 34px;
+        spacing: 6px;
+        LineEdit {
+            text <=> Sheet.query;
+            placeholder-text: "关键词或 #行号";
+            accepted(t) => { root.action(Command.find); }
+        }
+        Button { text: "筛选"; clicked => { root.action(Command.find); } }
+        Button { text: "全部"; clicked => { Sheet.query = ""; root.action(Command.find); } }
+        if root.duty: Button { text: "分配日期"; enabled: root.editable; clicked => {
+            root.ask(Command.assign, "先保存草稿，再按所选交接日填入空日期。已有日期保持不变。");
+        } }
+        if root.duty: Button { text: "填充姓名"; enabled: root.editable; clicked => {
+            root.ask(Command.fill, "先保存草稿，再自动替换匹配唯一的姓名。遇到重名时请逐一选择并保存。");
+        } }
+    }
+
+    if Sheet.choice != "" && Sheet.conflict == "": HorizontalLayout {
+        height: 36px;
+        spacing: 8px;
+        Hint { text: Sheet.choice; color: Palette.accent-background; }
+        ComboBox { model: Sheet.names; current-index <=> Sheet.selected; width: 172px; }
+        Button { text: "确认姓名"; enabled: root.editable && Sheet.selected >= 0; clicked => { root.action(Command.resolve); } }
+    }
+
+    HorizontalLayout {
+        height: 34px;
+        spacing: 6px;
+        Hint { text: "行 " + (Sheet.r + 1) + "  列 " + (Sheet.c + 1); width: 110px; }
+        edit := LineEdit {
+            text <=> Sheet.cell;
+            enabled: root.editable && Sheet.total > 0;
+            placeholder-text: "选择单元格后编辑";
+            edited(t) => { root.action(Command.edit); }
+            key-pressed(e) => {
+                if e.modifiers.control {
+                    if e.text == "s" { root.action(Command.save); return accept; }
+                    if e.text == "v" { root.action(Command.paste); return accept; }
+                    if e.text == "c" { root.action(Command.copy); return accept; }
+                    if e.text == "z" { root.action(Command.undo); return accept; }
+                    if e.text == "y" { root.action(Command.redo); return accept; }
+                }
+                if e.text == Key.Return {
+                    root.action(e.modifiers.shift ? Command.up : Command.down);
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        Hint { text: "复制行:列"; width: 66px; }
+        LineEdit { text <=> Sheet.extent; width: 62px; }
+        Button { text: "复制"; enabled: Sheet.total > 0; clicked => { root.action(Command.copy); } }
+        Button { text: "粘贴"; enabled: root.editable; clicked => { root.action(Command.paste); } }
+    }
+
+    Panel {
+        clip: true;
+        Rectangle {
+            x: 46px; y: 0px; height: 36px; width: parent.width - 46px;
+            clip: true;
+            for col[j] in Sheet.columns: Rectangle {
+                x: grid.content-x + col.offset * 1px;
+                width: col.size * 1px;
+                Text { x: 8px; width: parent.width - 15px; text: col.name; font-weight: 600; overflow: elide; }
+                Rectangle { x: parent.width - 1px; width: 1px; background: Palette.alternate-background; }
+                TouchArea {
+                    x: parent.width - 7px;
+                    width: 10px;
+                    mouse-cursor: ew-resize;
+                    moved => {
+                        if self.pressed { Sheet.resize(j, round(col.size + (self.mouse-x - self.pressed-x) / 1px)); }
+                    }
+                }
+            }
+        }
+        grid := ScrollView {
+            y: 36px;
+            height: parent.height - 36px;
+            content-height: max(self.visible-height, Sheet.total * 34px);
+            content-width: max(self.visible-width, 46px + Sheet.span * 1px);
+            content-y <=> Sheet.scroll;
+            property <int> first: max(0, floor(-Sheet.scroll / 34px) - 2);
+            property <int> needed: ceil(self.visible-height / 34px) + 5;
+            changed first => { Sheet.view(self.first, self.needed); }
+            changed needed => { Sheet.count = self.needed; Sheet.view(self.first, self.needed); }
+            for row[i] in Sheet.rows: Rectangle {
+                y: (Sheet.base + i) * 34px;
+                height: 34px;
+                width: grid.content-width;
+                background: mod(i + Sheet.base, 2) == 0 ? Palette.background : Palette.alternate-background;
+                for col[j] in Sheet.columns: Rectangle {
+                    x: 46px + col.offset * 1px;
+                    width: col.size * 1px;
+                    background: Sheet.r == row.number && Sheet.c == j ? Palette.accent-background.transparentize(0.80) : transparent;
+                    Text { x: 8px; width: parent.width - 12px; text: row.cells[j]; overflow: elide; }
+                    TouchArea {
+                        enabled: root.active && !Sheet.busy;
+                        clicked => {
+                            Sheet.r = row.number;
+                            Sheet.c = j;
+                            Sheet.cell = row.cells[j];
+                            edit.focus();
+                            edit.select-all();
+                        }
+                    }
+                }
+                Rectangle {
+                    x: -grid.content-x;
+                    width: 46px;
+                    background: Palette.background;
+                    Hint { text: row.number + 1; horizontal-alignment: center; }
+                }
+            }
+        }
+    }
+
+    Hint {
+        height: 20px;
+        text: Sheet.total + " 行   ·   " + (Sheet.busy ? "处理中" : Sheet.dirty ? "草稿未保存到 Excel" : "已同步")
+            + (root.duty ? "   ·   日期示例  2026-06-01~2026-06-02" : "   ·   别名可留空，支持拼音全拼和简拼")
+            + "   ·   Ctrl + S 保存";
+    }
+}

@@ -1,0 +1,26 @@
+import { Palette } from "std-widgets.slint";
+
+export enum Command {
+    idle, page, quit, preview, history, settings, template, send, update, download,
+    external, open, reload, save, load-file, assign, fill, resolve, overwrite,
+    up, down, edit, copy, paste, find, add, delete, undo, redo
+}
+
+export component Panel inherits Rectangle {
+    background: Palette.control-background;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Palette.foreground.transparentize(0.9);
+}
+
+export component Hint inherits Text {
+    color: Palette.foreground.transparentize(0.32);
+    font-size: 13px;
+    overflow: elide;
+}
+
+export component Heading inherits Text {
+    font-weight: 600;
+    font-size: 17px;
+    overflow: elide;
+}
