@@ -2,35 +2,35 @@ name: Native Windows x64
 on:
   workflow_dispatch:
   push:
-    branches: [feature/slint-native]
+    branches: [refactor/rust-native, feature/slint-native, main]
+  pull_request:
 permissions:
   contents: read
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
           components: rustfmt,clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - run: cargo fmt --all -- --check
       - run: cargo test --locked --workspace
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo build --locked --release --target x86_64-pc-windows-msvc
-      - name: Package and checksum
+      - name: Build, package and verify
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force release | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/autoduty.exe release/AutoDuty.exe
-          python packaging/licenses.py x86_64-pc-windows-msvc
-          if ($LASTEXITCODE) { throw 'License collection failed' }
           if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y }
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/setup.nsi
-          if ($LASTEXITCODE) { throw 'Installer build failed' }
-          Compress-Archive -Path release/AutoDuty.exe,release/NOTICE.txt -DestinationPath release/AutoDuty-Portable-x64.zip
-          Get-FileHash release/*.zip,release/*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content release/SHA256SUMS.txt -Encoding ascii
+          python packaging/windows.py
+          if ($LASTEXITCODE) { throw 'Packaging failed' }
+          ./packaging/smoke.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: AutoDuty-native-windows-x64
+          if-no-files-found: error
           path: release/

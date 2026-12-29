@@ -1,5 +1,9 @@
 Unicode true
 !include MUI2.nsh
+!include x64.nsh
+!ifndef VERSION
+ !define VERSION "2.1.0-beta.2"
+!endif
 Name "AutoDuty 原生测试版"
 OutFile "..\release\AutoDuty-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\AutoDutyNative"
@@ -12,10 +16,18 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
+Function .onInit
+ ${IfNot} ${RunningX64}
+  MessageBox MB_ICONSTOP "AutoDuty 需要 64 位 Windows。"
+  Abort
+ ${EndIf}
+FunctionEnd
 Section
  SetOutPath "$INSTDIR"
  File "..\release\AutoDuty.exe"
  File "..\release\NOTICE.txt"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AutoDutyNative" "DisplayVersion" "${VERSION}"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AutoDutyNative" "DisplayIcon" "$INSTDIR\AutoDuty.exe"
  WriteUninstaller "$INSTDIR\Uninstall.exe"
  CreateShortcut "$SMPROGRAMS\AutoDuty 原生测试版.lnk" "$INSTDIR\AutoDuty.exe"
  CreateShortcut "$SMPROGRAMS\AutoDuty 软件渲染模式.lnk" "$INSTDIR\AutoDuty.exe" "--software"
