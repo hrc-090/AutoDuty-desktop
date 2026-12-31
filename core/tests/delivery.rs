@@ -207,6 +207,7 @@ fn concurrent_triggers_share_lock_scheduled_runs_deduplicate_and_history_is_priv
     set_row(&s, &date, "测试人员");
     s.set_config(ConfigPatch {
         auto_notify: Some(true),
+        register_protocol: Some(true),
         duty_template: Some("名单：{值日生}".into()),
         ..Default::default()
     })
@@ -274,6 +275,11 @@ fn tray_protocol_http_error_and_failed_history_write() {
     fs::write(&path, b"broken").unwrap();
     let (body, release, handle) = receiver(&s, 200);
     release.send(()).unwrap();
+    s.set_config(ConfigPatch {
+        register_protocol: Some(true),
+        ..Default::default()
+    })
+    .unwrap();
     let response = s.trigger(Source::Protocol).unwrap();
     handle.join().unwrap();
     assert_eq!(body.recv().unwrap(), "扫地：李四");
@@ -294,4 +300,115 @@ fn simultaneous_distinct_dates_preserve_both_history_rows() {
     let history = s.history().unwrap();
     assert_eq!(history.len(), 2);
     assert_ne!(history[0].target_date, history[1].target_date);
+}
+
+#[test]
+fn template_checks_headers_without_requiring_an_assignment_or_changing_other_settings() {
+    let (dir, s) = new_service();
+    let set = |value: &str| {
+        s.set_config(ConfigPatch {
+            duty_template: Some(value.into()),
+            ..Default::default()
+        })
+    };
+    for allowed in [
+        "",
+        "固定文本",
+        "{目标日期} {目标星期}",
+        "{日期} {值日生} { 扫 }",
+    ] {
+        assert_eq!(set(allowed).unwrap().duty_template, allowed);
+    }
+    let path = dir.path().join("config.json");
+    let previous = fs::read(&path).unwrap();
+    for bad in ["{扫", "{{扫}}", "{日期}}", "{}", "{未知}"] {
+        assert!(set(bad).is_err());
+        assert_eq!(fs::read(&path).unwrap(), previous);
+    }
+    let b = &s.workbooks;
+    let mut book = b.snapshot(Kind::Duty).unwrap();
+    book.table.headers[3] = "扫".into();
+    b.edit(Kind::Duty, Edit::Save(book.table), &book.version)
+        .unwrap();
+    assert!(set("{扫}").unwrap_err().contains("重复"));
+    // A legacy or newly mismatched template must not block unrelated settings.
+    s.set_config(ConfigPatch {
+        switch_hour: Some(9),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        Service::new(dir.path().into())
+            .unwrap()
+            .config()
+            .switch_hour,
+        9
+    );
+    assert_eq!(set("").unwrap().duty_template, "");
+}
+
+#[test]
+fn changed_recipient_with_same_host_prevents_manual_delivery() {
+    let (_dir, s) = new_service();
+    let date = "2026-06-02";
+    set_row(&s, date, "甲");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base = format!("http://{}/duty", listener.local_addr().unwrap());
+    s.set_config(ConfigPatch {
+        api_url: Some(format!("{base}?slot=2")),
+        ..Default::default()
+    })
+    .unwrap();
+    let error = s
+        .execute_for(manual(date, "甲"), &format!("{base}?slot=1"))
+        .unwrap_err();
+    assert_eq!(error, "接收地址已变化，请重新确认");
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(s.history().unwrap().is_empty());
+}
+
+#[test]
+fn url_switch_blocks_all_sources_and_keeps_address_across_restarts() {
+    let (dir, s) = new_service();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/test", listener.local_addr().unwrap());
+    let date = s.preview(None, None).unwrap().target_date;
+    set_row(&s, &date, "甲");
+    s.set_config(ConfigPatch {
+        api_url: Some(url.clone()),
+        auto_notify: Some(true),
+        register_protocol: Some(true),
+        url_enabled: Some(false),
+        auto_save: Some(false),
+        ..Default::default()
+    })
+    .unwrap();
+    let s = Service::new(dir.path().into()).unwrap();
+    assert!(!s.config().auto_save && !s.config().url_enabled);
+    assert_eq!(s.config().api_url, url);
+    for response in [
+        s.execute_for(manual(&date, "甲"), &url),
+        s.trigger(Source::Scheduled),
+        s.trigger(Source::Tray),
+        s.trigger(Source::Protocol),
+    ] {
+        assert!(response.unwrap_err().contains("URL 发送已关闭"));
+    }
+    s.set_config(ConfigPatch {
+        url_enabled: Some(true),
+        register_protocol: Some(false),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(s.trigger(Source::Protocol).unwrap_err().contains("duty://"));
+    assert!(s.history().unwrap().is_empty());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }

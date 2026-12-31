@@ -2,25 +2,193 @@ import { Palette } from "std-widgets.slint";
 
 export enum Command {
     idle, page, quit, preview, history, settings, template, send, update, download,
-    external, open, reload, save, load-file, assign, fill, resolve, overwrite,
-    up, down, edit, copy, paste, find, add, delete, undo, redo
+    external, open, reload, save, autosave, load-file, assign, fill, resolve, overwrite, restore, open-backups,
+    up, down, edit, copy, paste, find, add, delete, undo, redo,
+    calendar, earlier, later, today, export-month
+}
+
+export global Style {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> canvas: dark ? #181e20 : #f4f5f1;
+    out property <color> surface: dark ? #222a2c : #fffefa;
+    out property <color> soft: dark ? #2c3638 : #eef0eb;
+    out property <color> line: dark ? #394749 : #dfe4dc;
+    out property <color> ink: dark ? #ecf2ed : #182b2a;
+    out property <color> muted: dark ? #acbbb7 : #526763;
+    out property <color> accent: dark ? #94e3ca : #00614e;
+    out property <color> selected: dark ? #29463e : #e3f1e9;
+    out property <color> success: dark ? #9ce3bf : #146a4e;
+    out property <color> warning: dark ? #f6ce88 : #815017;
+    out property <color> caution: dark ? #42372a : #fbefdc;
+    out property <color> danger: dark ? #ffb1ae : #a63131;
+    out property <color> negative: dark ? #463031 : #faebe7;
+    out property <color> rail: dark ? #101618 : #193031;
+    out property <color> rail-text: #eef6f1;
+    out property <color> rail-muted: #b1c8c1;
+    out property <color> rail-line: #ffffff24;
+    out property <color> rail-selected: dark ? #283b38 : #314a46;
+    out property <color> mint: #b0efd3;
 }
 
 export component Panel inherits Rectangle {
-    background: Palette.control-background;
-    border-radius: 10px;
+    background: Style.surface;
+    border-radius: 12px;
     border-width: 1px;
-    border-color: Palette.foreground.transparentize(0.9);
+    border-color: Style.line;
 }
 
-export component Hint inherits Text {
-    color: Palette.foreground.transparentize(0.32);
+export component Label inherits Text {
+    color: Style.ink;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Hint inherits Label {
+    color: Style.muted;
     font-size: 13px;
-    overflow: elide;
 }
 
-export component Heading inherits Text {
+export component Heading inherits Label {
     font-weight: 600;
-    font-size: 17px;
-    overflow: elide;
+    font-size: 16px;
+}
+
+export component Rule inherits Rectangle {
+    height: 1px;
+    background: Style.line;
+}
+
+export component Glyph inherits Rectangle {
+    in property <image> source;
+    in property <color> colorize: Style.muted;
+    in property <length> size: 18px;
+    width: size;
+    Image {
+        width: root.size;
+        height: root.size;
+        source: root.source;
+        colorize: root.colorize;
+        image-fit: contain;
+        accessible-role: none;
+    }
+}
+
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <color> foreground: Style.muted;
+    in property <color> fill: Style.soft;
+    background: fill;
+    border-radius: 5px;
+    height: 24px;
+    width: caption.preferred-width + 16px;
+    caption := Hint {
+        text: root.text;
+        color: root.foreground;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+    }
+}
+
+export component IconTile inherits Rectangle {
+    in property <image> source;
+    in property <color> foreground: Style.accent;
+    in property <color> fill: Style.selected;
+    in property <length> size: 36px;
+    width: size;
+    height: size;
+    border-radius: 8px;
+    background: fill;
+    Glyph {
+        source: root.source;
+        colorize: root.foreground;
+        size: root.size >= 40px ? 21px : 17px;
+    }
+}
+
+export global HoverTip {
+    in-out property <string> label;
+    in-out property <length> left;
+    in-out property <length> top;
+}
+
+export component Tool inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> primary;
+    in property <bool> selected;
+    in property <bool> danger;
+    in property <bool> flat;
+    in property <bool> enabled: true;
+    in property <bool> start;
+    in property <bool> rail;
+    in property <length> gap: 8px;
+    in property <length> icon-size: 17px;
+    callback clicked;
+    private property <color> ink: !enabled ? (rail ? Style.rail-muted.transparentize(0.35) : Style.muted.transparentize(0.18))
+        : rail ? (selected ? Style.mint : Style.rail-text)
+        : primary ? #ffffff : danger ? Style.danger : selected ? Style.accent : Style.ink;
+    height: 34px;
+    width: text == "" ? 34px : layout.preferred-width;
+    border-radius: 7px;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? (rail ? Style.mint : Style.accent)
+        : rail || flat || selected || (primary && enabled) ? transparent : Style.line;
+    background: rail ? (selected ? Style.rail-selected : enabled && mouse.has-hover ? #ffffff12 : transparent)
+        : primary ? (!enabled ? Style.soft : danger ? (mouse.has-hover ? #842424 : #a63131)
+            : mouse.pressed ? #004637 : mouse.has-hover ? #005441 : #00614e)
+        : selected ? Style.selected : enabled && mouse.pressed ? Style.line
+        : enabled && mouse.has-hover ? Style.soft : flat ? transparent : Style.surface;
+    animate background { duration: 90ms; }
+    accessible-role: button;
+    accessible-label: text == "" ? tip : text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if enabled { clicked(); } }
+    forward-focus: focus;
+
+    layout := HorizontalLayout {
+        padding-left: root.text == "" ? 0px : 12px;
+        padding-right: self.padding-left;
+        spacing: root.gap;
+        alignment: root.start ? LayoutAlignment.start : LayoutAlignment.center;
+        if root.icon.width > 0: Glyph {
+            source: root.icon;
+            size: root.icon-size;
+            colorize: root.ink;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.ink;
+            vertical-alignment: center;
+            font-weight: root.selected || root.primary ? 600 : 400;
+        }
+    }
+    if root.rail && root.selected: Rectangle {
+        x: 2px;
+        width: 3px;
+        height: 18px;
+        border-radius: 2px;
+        background: Style.mint;
+    }
+    mouse := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { HoverTip.label = ""; root.clicked(); }
+        changed has-hover => {
+            if self.has-hover && root.tip != "" {
+                HoverTip.left = root.absolute-position.x + root.width / 2;
+                HoverTip.top = root.absolute-position.y;
+                HoverTip.label = root.tip;
+            } else if HoverTip.label == root.tip { HoverTip.label = ""; }
+        }
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        width: 0px;
+        key-pressed(e) => {
+            if e.text == Key.Space || e.text == Key.Return { root.clicked(); return accept; }
+            return reject;
+        }
+    }
 }

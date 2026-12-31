@@ -1,22 +1,96 @@
-# AutoDuty 原生桌面版
+# ![AutoDuty](icons/icon-48.png) AutoDuty 原生桌面版
 
-`feature/slint-native` 使用 Rust 2024 与 Slint 1.19，业务层复用 `autoduty-core`。桌面运行时不包含 Vue、Tauri、WebView2、HTML、CSS、JavaScript、Node.js 或 .NET 依赖。Excel、排班、别名匹配、模板渲染、发送前预览校验、发送记录及 1.x 迁移逻辑保留在 `core/`。
+AutoDuty 用 Excel 管理值日安排。可以在日历中补排一天，也可以按交接日批量排班，核对后复制消息、发送通知或导出可打印的月表。当前预发布版为 [2.1.0-beta.4](https://github.com/hrc-090/AutoDuty-desktop/releases/tag/v2.1.0-beta.4)，开发分支为 `refactor/rust-native`。
 
-## 构建
+## 在 Windows x64 上使用
 
-```sh
-cargo fmt --all
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo run
+- 安装版运行 `AutoDuty-Setup-x64.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\AutoDutyNative`。显示异常时，可从开始菜单选择「AutoDuty 软件渲染模式」。
+- 便携版先把 `AutoDuty-Portable-x64.zip` 解压到固定目录，再运行 `AutoDuty.exe`。也可用 `AutoDuty.exe --software` 启动。用便携版注册开机启动或协议后，请先关闭这些选项再移动程序。
+- 两种版本共用 `%APPDATA%\com.hrc090.autoduty`。升级前请退出托盘中的旧程序，保存或归档草稿，再复制整个数据目录备份。卸载安装版会保留数据。退回旧版前请先处理草稿，旧版可能无法读取新的撤销和重做记录。
+- 新用户首次启动会看到示例表，自动发送默认关闭。仅在新目录中没有配置、工作簿和历史时尝试从 `%APPDATA%\AutoDuty` 迁移 1.x。原文件保留，迁移不会自动启用后台操作。
+
+## 在 Linux x86-64 上使用
+
+在 Debian 12 的图形桌面中，下载后运行 `sudo apt install ./autoduty-2.1.0-beta.4-amd64.deb`，再从应用菜单打开 AutoDuty。免安装包解压后运行 `./AutoDuty/autoduty`。两种方式均需 X11 或 XWayland。同一数据目录只运行一个实例，Linux 下关闭窗口会退出。安装、依赖、数据备份、卸载和平台差异见 [Linux 使用说明](README-Linux.md)。
+
+## 第一次排班
+
+1. 打开「值日安排」，可先编辑示例行，或点「导入」选择 .xls / .xlsx。确认表头、行数和预览后再导入。已有草稿会在确认导入后归档。
+2. 第一行写表头，每组占一行。建议使用「值日日期、组次、扫地、拖地、备注」。导入无日期列的名单时会自动添加「值日日期」。空表头、星期、组次、注、备注和含「日期」或「时间」的列不计入岗位，其余列均按岗位处理。
+3. 批量排班时，给每组填写人员并留空日期。点「分配日期」，选择首日和交接日，核对预览后确认。已有日期保留，未指定首日时从最后一个已排日期的次日续排。全新表格从自动日期开始。确认会同时保存当前草稿。
+4. 临时补排时，在「排班日历」选择未排的一天，点「添加排班」。程序会预填日期并定位到第一个岗位。输入姓名后稍等片刻，或点「保存」。直接返回日历可查看同一天。已有排班可用「编辑排班」定位，重复添加时会先检查草稿。
+5. 点「预览当天消息」核对分工。未配置通知地址时仍可复制。需要纸质表时，点「导出月表」，选择一个新文件名。
+
+**交接日规则**　单个日期只覆盖当天。区间 `A~B` 表示左开右闭的 (A, B]，例如 `2026-12-31~2027-01-03` 覆盖 1 月 1 日至 3 日。交接日决定一组的最后一天，组内包含周末。无年份日期按查看时间推断，跨年或长周期建议两端都填完整年份。首页默认 18 点后切换到次日，可在设置中修改。
+
+## 编辑、保存与恢复
+
+- 「值日日期」始终排在第一列。旧表从原位置移动日期和对应内容，其他列的相对顺序不变。原表头包含「日期」或「时间」时沿用原名。只打开旧表不会改写文件，在下一次保存更改时生效。
+- 「系统设置」中的「表格自动保存」默认开启，适用于值日表和别名表。停下输入 1.5 秒、切换页面或关窗时会尝试写入 Excel。自动保存后仍能撤销或重做。对话框打开期间暂停计时，待确认的重名须先处理。关闭后仍保留草稿，可用 Ctrl+S 保存。
+- 日期无效、文件被占用或外部版本冲突时会保留草稿。恢复旧草稿后，先核对并手动点「保存」，再继续自动保存。
+- 单击单元格后在编辑栏输入。Enter / Shift+Enter 下移或上移，Ctrl+S 保存，Ctrl+Z / Ctrl+Y 撤销或重做。查找框可输入关键词或 `#10000` 定位第 10000 个数据行。多行复制或粘贴前先清除筛选。
+- 「别名管理」使用「中文名、别名」两列。岗位内可用顿号、逗号或空白分隔多人。「填充姓名」会一并保存当前草稿，唯一匹配的别名自动替换，遇到重名需逐项选择，再保存。
+- **只读写第一张工作表的值。** 保存会重建工作簿，原公式、样式和其他工作表不会写回。请保留源文件。程序修改工作簿前会备份原文件，值日表和别名表分别保留最近 5 份。点「备份」可恢复，恢复前也会备份当前文件。
+- 单元格编辑会写入本地 `.draft`。日历、预览、导出和发送读取已保存的 Excel。若 Excel 同时在外部被修改，「读取 Excel」将草稿归档为 `.draft.bak`，「用草稿覆盖」会复核外部版本并备份后替换。
+- 导出文件分为横向 A4「排班日历」和纵向 A4「每日分工」。长名单在第二张表完整列出，必要时分行。待核对日期需先修正。程序不会覆盖同名文件。导出的月表含人员信息，请按需分发，重新导入时选原始值日表。
+
+## 消息与通知
+
+留空模板时，程序按「岗位：人员」组合消息。自定义模板示例适用于有「扫地」和「拖地」两列的值日表。
+
+```text
+{目标日期} {目标星期}
+扫地 {扫地}　拖地 {拖地}
 ```
 
-发布构建使用 `cargo build --release`。Slint 采用 GPU 加速并保留软件渲染后端。Windows 数据目录为 `%APPDATA%\\com.hrc090.autoduty`，旧版文件不会覆盖。
+| 字段 | 取值 |
+| --- | --- |
+| {值日生} | 汇总当天所有非空岗位人员 |
+| {目标日期}、{目标星期} | 当天日期和星期，遇到同名列优先读取该列 |
+| {日期}、{时间} | 同名列优先，否则读取表中日期原值，可能是区间 |
+| {表头名称} | 对应列的内容，如 {组次}、{备注} |
 
-`core/` 提供业务服务，`src/main.rs` 绑定 Slint 事件，预览和发送在工作线程执行，`ui/main.slint` 提供 Fluent 风格导航和首页控制面板。
+手动发送前会核对目标日期、消息和接收地址。定时发送使用已保存的模板，需应用保持运行并启用「定时发送」和「URL 发送」。接收端须支持 HTTP(S) POST，正文为原始 UTF-8 文本，兼容旧接口的 Content-Type 为 `application/x-www-form-urlencoded`。程序不跟随重定向，超时不会自动重试，请核实接收结果后再决定是否补发。发送记录最多保留 100 条。接收地址保存在本地配置中，请勿分享配置或数据目录。
 
-Linux 环境可执行核心测试和软件渲染验证。Windows 安装包、托盘、单实例、开机启动、通知和 RDP 需要 Windows runner。性能指标必须在目标 Windows 设备采集，未测得的数值不在报告中虚构。Slint 许可文件随依赖提供，发布页面需要提供 Slint attribution。
+### 系统设置
+
+更改开关后请点「保存设置」。「还原更改」会恢复上次保存的选项。
+
+| 开关 | 默认值 | 用途 |
+| --- | --- | --- |
+| 表格自动保存 | 开 | 编辑停止后写入 Excel |
+| URL 发送 | 开 | 控制手动、定时、托盘和协议发送。关闭仍保留接收地址，预览和复制可用 |
+| 定时发送 | 关 | 每天交接时触发，需填写接收地址并开启 URL 发送 |
+| URL 调用 | 关 | 注册 duty://send 快捷调用，实际发送还需开启 URL 发送 |
+| 开机自启 | 关 | 当前用户登录桌面后启动 |
+| 启动时检查更新 | 关 | 启动时检查正式版发布信息 |
+| 桌面通知 | Windows 开，Linux 关 | 显示发送结果，Linux 需 notify-send 和桌面通知服务 |
+| 开机时隐藏到托盘 | 关 | Windows 开机自启时隐藏主窗口 |
+| 关闭窗口时收起到托盘 | 开 | Windows 托盘可用时，关窗后继续运行。关闭此项后关窗即退出 |
+
+「URL 调用」默认关闭。开启后，打开 `duty://send` 或 `duty://send/` 会直接按自动日期和已保存模板发送。该操作不显示手动预览确认框，请仅在需要外部快捷方式时启用。托盘「立即发送」会单独询问确认，默认选中「否」。
+
+## 应用图标
+
+[日历主图](icons/icon.svg)用于桌面和窗口，橙色圆点与对勾组成举手的值日人。[小尺寸图稿](icons/icon-small.svg)用于 16、20、24 和 28 像素，简化折页并加粗装订环。侧栏使用 64 像素 PNG，Windows 资源使用包含 14 种尺寸的 [ICO](icons/icon.ico)。图标均随源码提供，构建时无需联网获取素材。
+
+## 从源码构建
+
+Rust 2024，最低 Rust 1.95，Slint 1.19。核心位于 `core/`，窗口和后台逻辑位于 `src/`，界面位于 `ui/`。优先使用系统字体，缺字时使用 `fonts/AutoDutyFallback.otf`。指定 `SLINT_DEFAULT_FONT` 或 `SLINT_FONT_PATH` 时跳过内置字体。
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo build --locked --release
+```
+
+Windows x64 打包使用 MSVC、Python 3.11+ 和 NSIS 3，运行 `python packaging/windows.py`，然后在干净的 Windows 环境用 PowerShell 7 运行 `./packaging/smoke.ps1`。Linux 交叉编译使用 Rust 的 `x86_64-pc-windows-gnu` 目标、MinGW-w64 和 NSIS，运行 `python3 packaging/windows.py --target x86_64-pc-windows-gnu`。结果在 `release/`，包含第三方声明与校验清单。对外发布时请保留字体、Lucide 和 Slint 许可声明，并在发布页提供 Slint 署名。
+
+在 Debian 12 amd64 上打包 Linux 原生版需安装 Rust、Python 3.11+、build-essential、pkg-config、libssl-dev、libfontconfig1-dev、dpkg-dev 和 xz-utils。运行 `python3 packaging/linux.py` 生成 .deb、.tar.gz 和 SHA-256 清单。脚本会比对两个包内的文件和权限。发布文件位于 `release/linux/`，运行 `(cd release/linux && sha256sum -c SHA256SUMS.txt)` 可复核。
+
+Linux 窗口测试需要 X11、Xvfb、xauth、dbus-run-session、gdbus、gio、AT-SPI、Python 3、pyatspi、PyGObject、xdotool 和 xclip。运行 `bash tests/gui.sh` 测试三种窗口尺寸，或运行 `bash tests/gui.sh target/release/autoduty 1020x700` 单测一种尺寸。测试使用临时工作簿和本机回环接收器。运行 `bash tests/linux_package.sh` 可在临时目录中解开两种 Linux 包，核对内容并对包内程序运行窗口测试。实际使用 Linux 文件选择器需 zenity 或 kdialog。
 
 ## 启动诊断
 
-从进程入口开始，程序向当前用户桌面的 `AutoDuty.log` 追加 UTF-8 日志。每行包含本地时间和进程号。普通启动与软件渲染模式共用一个文件。排查启动问题时，请查找最后一次“启动 AutoDuty”及其后的记录。若程序在进入 Rust 主函数前被系统阻止，或桌面不可写，可能没有日志。无需保留时可在退出后删除该文件。
+程序在当前用户桌面追加 UTF-8 日志 `AutoDuty.log`。排查时查找最后一次启动及其后的记录。若系统在进入主函数前阻止运行，或桌面不可写，可能没有日志。测试范围见 [功能测试记录](TEST_REPORT.md) 和 [性能验证记录](PERFORMANCE_REPORT.md)。

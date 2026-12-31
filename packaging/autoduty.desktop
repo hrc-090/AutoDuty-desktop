@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=AutoDuty
+GenericName=Duty Scheduler
+GenericName[zh_CN]=值日排班
+Comment=Edit duty schedules and export monthly Excel calendars
+Comment[zh_CN]=编辑值日安排，导出 Excel 月历和每日分工
+Exec=autoduty
+Icon=autoduty
+Terminal=false
+Categories=Office;Calendar;
+StartupWMClass=autoduty
+Actions=Software;
+
+[Desktop Action Software]
+Name=Use software rendering
+Name[zh_CN]=使用软件渲染
+Exec=autoduty --software

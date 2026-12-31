@@ -1,22 +1,29 @@
-AutoDuty 2.0 正式版已改用 Rust 和 Tauri 2。升级前请备份 Excel，关闭旧版定时发送和开机启动。
+AutoDuty 2.1.0-beta.4 是面向 Windows x64 和 Linux x86-64 的原生桌面预发布版。**升级前请退出旧版（包括托盘），备份数据目录和 Excel 原件。**
 
-## 新版变化
+## 更新内容
 
-- 沿用 Vue 和 WinUIonWeb 界面。排班、Excel 读写和通知由 Rust 处理，关闭主窗口后释放 WebView，托盘和定时任务继续运行。
-- 手动发送前重新核对预览。表格已被其他程序修改时，保留编辑草稿并提示处理冲突。
-- 发送记录在本机保留最近 100 条结果摘要，不记录通知正文或 API 地址。
+- 值日表和别名表默认在停止输入 1.5 秒后自动保存。切换页面和关闭窗口时也会尝试保存。遇到文件冲突或日期错误时保留草稿，自动保存后仍可撤销和重做。
+- 「值日日期」移到首列，旧表在保存更改时调整列序。可在日历中补排、按交接日批量分配日期、预览导入内容，或导出含排班日历和每日分工的 Excel 月表。
+- 在「系统设置」中分别控制自动保存、开机自启、URL 发送、URL 调用、定时发送、启动检查更新和桌面通知。Windows 另有托盘选项。更改后请点「保存设置」。
+- 换用薄荷绿日历图标，更新侧栏、窗口、Windows 托盘和安装程序，并为 Linux 应用菜单提供多尺寸图标。
 
-## Windows x64 下载
+## 选择下载文件
 
-- **安装版** · 运行 `AutoDuty-Setup-2.0.0.exe`。
-- **免安装版** · 将 `AutoDuty-Portable-v2.0.0.zip` 完整解压到固定目录，运行根目录中的 `AutoDuty.exe`。
-- 需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。程序未做 Windows 代码签名，请从本页下载并用 `SHA256SUMS.txt` 核对文件。后续更新请在「设置」中打开 GitHub 发布页。
+| 平台 | 文件 | 使用方式 |
+| --- | --- | --- |
+| Windows x64 | `AutoDuty-Setup-x64.exe` | 运行安装程序，安装到当前用户目录 |
+| Windows x64 免安装 | `AutoDuty-Portable-x64.zip` | 完整解压后运行 `AutoDuty.exe` |
+| Debian 12 amd64 | `autoduty-2.1.0-beta.4-amd64.deb` | 在下载目录运行 `sudo apt install ./autoduty-2.1.0-beta.4-amd64.deb` |
+| Linux x86-64 免安装 | `AutoDuty-2.1.0-beta.4-linux-x86_64.tar.gz` | 解压后运行 `./AutoDuty/autoduty` |
 
-## 从旧版升级
+Linux 需要 X11 或 XWayland，关闭窗口即退出。详见 [Linux 使用说明](https://github.com/hrc-090/AutoDuty-desktop/blob/v2.1.0-beta.4/README-Linux.md)。Windows 安装包未签名。可用 `SHA256SUMS.txt` 校验本页上传的安装包、免安装包、图标和源码压缩包。
 
-使用 1.0.0 或 1.0.1 时，旧版更新器只下载第一个附件。请在本页手动选择合适的安装版或免安装版。
+## 升级与使用提醒
 
-1. 在 1.x 或 Preview 中保存草稿，关闭定时发送和开机启动，再从系统托盘退出。如果使用了 `duty://`，请先在旧版中取消注册。旧版可能仍保留在电脑上。
-2. 安装版与免安装版共用 `%APPDATA%\com.hrc090.autoduty`。首次启动时，若此目录没有新版数据且检测到 `%APPDATA%\AutoDuty\值日表.xlsx`，程序会复制 1.x 工作簿、常用设置和最近 100 条有效发送记录，保留旧版文件。未保存的草稿不迁移。
-3. Preview 的数据单独存放在 `%APPDATA%\com.hrc090.autoduty.preview`。如需使用，先备份，再在新版的「值日表」「别名表」中分别导入。导入会替换对应表格，只读取首张工作表的值。
-4. **定时发送、开机启动和协议注册默认关闭。** 核对排班、模板、切换时间与接收地址后，再按需启用。请避免两个版本同时发送。
+- Windows 备份 `%APPDATA%\com.hrc090.autoduty`，Linux 默认备份 `$HOME/com.hrc090.autoduty`。安装版和免安装版共用用户数据。请先在旧版中关闭定时发送、自启和协议注册，避免重复发送。
+- **仅处理 Excel 第一张工作表的值。** 保存会重建工作簿，公式、样式和其他工作表不会保留。修改前自动备份，每种表保留最近 5 份。
+- 开机自启、定时发送和 URL 调用默认关闭。启用 URL 调用和 URL 发送后，打开 `duty://send` 会直接发送，请只打开可信来源的链接。
+
+[使用指南](https://github.com/hrc-090/AutoDuty-desktop/blob/v2.1.0-beta.4/README.md) · [测试记录](https://github.com/hrc-090/AutoDuty-desktop/blob/v2.1.0-beta.4/TEST_REPORT.md)
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev/)

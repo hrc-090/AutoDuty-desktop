@@ -1,0 +1,326 @@
+import { LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+import { Style, Panel, Rule, Tool, Label, Heading, Hint, Glyph, Badge, IconTile, Command } from "shared.slint";
+
+export struct DaySummary {
+    date: string, label: string, available: bool, summary: string,
+    number: string, month: string
+}
+
+component DayPanel inherits Panel {
+    in property <DaySummary> day;
+    in property <bool> today;
+    in property <bool> enabled;
+    in property <bool> selected-day;
+    callback choose;
+    horizontal-stretch: 1;
+    background: root.today ? Style.selected : Style.surface;
+    border-color: root.today ? Style.accent.transparentize(0.78) : Style.line;
+    HorizontalLayout {
+        padding: 13px;
+        spacing: 13px;
+        VerticalLayout {
+            width: 58px;
+            alignment: center;
+            spacing: 1px;
+            Label {
+                text: root.day.number;
+                color: root.today ? Style.accent : Style.ink;
+                font-size: 37px;
+                font-weight: 700;
+                height: 47px;
+                horizontal-alignment: center;
+            }
+            Hint { text: root.day.month; height: 19px; horizontal-alignment: center; }
+        }
+        Rectangle { width: 1px; height: 65px; background: Style.accent.transparentize(0.79); }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding-top: 2px;
+            spacing: 4px;
+            HorizontalLayout {
+                height: 30px;
+                spacing: 6px;
+                Heading { text: root.today ? "今日值日" : "明日值日"; horizontal-stretch: 1; }
+                Tool {
+                    icon: @image-url("../icons/lucide/arrow-right.svg");
+                    tip: root.today ? "预览今天的消息" : "预览明天的消息";
+                    flat: true;
+                    selected: root.selected-day;
+                    enabled: root.enabled;
+                    clicked => { root.choose(); }
+                }
+            }
+            Hint { text: root.day.label; height: 18px; }
+            Label {
+                min-height: 0px;
+                text: root.day.summary;
+                wrap: word-wrap;
+                color: root.day.available ? Style.ink : Style.muted;
+                vertical-alignment: top;
+            }
+        }
+    }
+}
+
+export component Dashboard inherits VerticalLayout {
+    in property <bool> active;
+    in property <DaySummary> today;
+    in property <DaySummary> tomorrow;
+    in property <string> latest;
+    in property <string> schedule;
+    in-out property <string> date;
+    in-out property <string> template;
+    in property <string> saved-template;
+    in property <bool> template-saving;
+    in property <string> template-error;
+    in property <string> template-hint;
+    in property <string> preview;
+    in property <bool> unassigned;
+    in property <string> target;
+    in property <bool> ready;
+    in property <bool> loading;
+    in property <bool> sending;
+    in property <bool> configured;
+    in property <bool> url-enabled;
+    in property <bool> has-draft;
+    private property <bool> changed-template: template != saved-template;
+    private property <bool> empty: !loading && unassigned;
+    callback action(Command);
+    callback navigate(int);
+    callback refresh;
+    callback send;
+    callback copied;
+    function choose(d: string) {
+        date = d;
+        refresh();
+    }
+
+    spacing: 12px;
+    HorizontalLayout {
+        height: 25px;
+        spacing: 8px;
+        Heading { text: "近期值日"; font-size: 15px; horizontal-stretch: 1; }
+        Glyph { source: @image-url("../icons/lucide/clock-3.svg"); size: 14px; }
+        Hint { text: root.schedule; width: self.preferred-width; }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        height: 122px;
+        DayPanel {
+            today: true;
+            day: root.today;
+            enabled: root.active && !root.sending;
+            selected-day: root.target != "" && root.target == root.today.date;
+            choose => { root.choose(root.today.date); }
+        }
+        DayPanel {
+            day: root.tomorrow;
+            enabled: root.active && !root.sending;
+            selected-day: root.target != "" && root.target == root.tomorrow.date;
+            choose => { root.choose(root.tomorrow.date); }
+        }
+    }
+    if has-draft: Rectangle {
+        height: 29px;
+        background: Style.caution;
+        border-radius: 6px;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 7px;
+            Glyph { source: @image-url("../icons/lucide/triangle-alert.svg"); colorize: Style.warning; size: 15px; }
+            Hint { text: "表格有未保存的草稿。预览和发送使用已保存的 Excel 数据。"; color: Style.warning; }
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Panel {
+            horizontal-stretch: 3;
+            min-width: 356px;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                HorizontalLayout {
+                    height: 35px;
+                    spacing: 9px;
+                    IconTile { source: @image-url("../icons/lucide/send.svg"); size: 34px; }
+                    Heading { text: "消息预览"; horizontal-stretch: 1; }
+                    Badge {
+                        text: root.sending ? "发送中" : root.loading ? "正在读取" : !root.ready ? "待确认" : root.configured ? "可发送" : "可复制";
+                        foreground: root.ready ? Style.success : Style.muted;
+                        fill: root.ready ? Style.selected : Style.soft;
+                    }
+                }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 6px;
+                    LineEdit {
+                        text <=> root.date;
+                        enabled: root.active && !root.sending;
+                        placeholder-text: "YYYY-MM-DD";
+                        accessible-label: "指定值日日期";
+                        edited(t) => { root.refresh(); }
+                    }
+                    Tool {
+                        text: "自动日期";
+                        selected: root.date == "";
+                        enabled: root.active && !root.sending;
+                        clicked => { root.choose(""); }
+                    }
+                    Tool {
+                        icon: @image-url("../icons/lucide/refresh-cw.svg");
+                        tip: "刷新预览";
+                        enabled: root.active && !root.sending;
+                        clicked => { root.refresh(); }
+                    }
+                }
+                Rectangle {
+                    background: Style.soft;
+                    border-radius: 8px;
+                    vertical-stretch: 1;
+                    min-height: 42px;
+                    clip: true;
+                    if root.loading: Hint { text: "正在生成消息预览…"; horizontal-alignment: center; }
+                    if root.empty: VerticalLayout {
+                        padding: 6px;
+                        spacing: 5px;
+                        alignment: center;
+                        Label { text: root.preview; height: 23px; horizontal-alignment: center; }
+                        HorizontalLayout {
+                            height: 30px;
+                            alignment: center;
+                            Tool {
+                                height: 30px;
+                                text: "查看值日安排";
+                                enabled: root.active;
+                                icon: @image-url("../icons/lucide/arrow-right.svg");
+                                selected: true;
+                                clicked => { root.navigate(1); }
+                            }
+                        }
+                    }
+                    ScrollView {
+                        visible: !root.loading && !root.empty;
+                        x: 10px;
+                        y: 8px;
+                        width: parent.width - 20px;
+                        height: parent.height - 16px;
+                        content-width: self.visible-width;
+                        content-height: max(self.visible-height, message-text.preferred-height);
+                        message-text := TextInput {
+                            enabled: root.active;
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            height: self.preferred-height;
+                            text: root.preview;
+                            read-only: true;
+                            single-line: false;
+                            wrap: word-wrap;
+                            color: root.ready ? Style.ink : Style.warning;
+                            selection-background-color: Style.accent;
+                            selection-foreground-color: Style.canvas;
+                            accessible-role: text-input;
+                            accessible-label: "即将发送的消息";
+                            accessible-value: root.preview;
+                            accessible-read-only: true;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 7px;
+                    Hint {
+                        text: root.loading ? "正在更新日期" : root.target == "" ? "检查日期格式" : "值日日期 " + root.target;
+                        horizontal-stretch: 1;
+                    }
+                    Tool {
+                        icon: @image-url("../icons/lucide/copy.svg");
+                        tip: "复制消息";
+                        enabled: root.active && root.ready && !root.loading;
+                        clicked => {
+                            message-text.select-all();
+                            message-text.copy();
+                            message-text.clear-selection();
+                            root.copied();
+                        }
+                    }
+                    Tool {
+                        primary: root.configured;
+                        text: !root.url-enabled ? "发送设置" : !root.configured ? "配置地址" : root.sending ? "正在发送…" : "手动发送";
+                        icon: root.configured ? @image-url("../icons/lucide/send.svg") : @image-url("../icons/lucide/settings.svg");
+                        enabled: root.active && (!root.configured || (root.ready && !root.sending));
+                        clicked => { if root.configured { root.send(); } else { root.navigate(4); } }
+                    }
+                }
+            }
+        }
+        Panel {
+            horizontal-stretch: 2;
+            min-width: 252px;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                HorizontalLayout {
+                    height: 35px;
+                    spacing: 8px;
+                    IconTile { source: @image-url("../icons/lucide/file-spreadsheet.svg"); size: 34px; }
+                    Heading { text: "消息模板"; horizontal-stretch: 1; }
+                    Badge {
+                        text: root.template-saving ? "保存中" : root.changed-template ? "未保存" : root.template == "" ? "默认" : "已保存";
+                        foreground: root.changed-template ? Style.warning : Style.muted;
+                        fill: root.changed-template ? Style.caution : Style.soft;
+                    }
+                }
+                Hint {
+                    text: root.template-error != "" && !root.loading ? root.template-error : root.template-hint;
+                    color: root.template-error != "" && !root.loading ? Style.danger : Style.muted;
+                    height: root.template-error != "" && !root.loading ? 38px : 24px;
+                    wrap: word-wrap;
+                }
+                TextEdit {
+                    text <=> root.template;
+                    placeholder-text: "{目标日期} {目标星期}\n值日生：{值日生}";
+                    accessible-label: "消息模板";
+                    enabled: root.active;
+                    read-only: root.sending || root.template-saving;
+                    wrap: word-wrap;
+                    edited(t) => { root.refresh(); }
+                    min-height: 42px;
+                }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 6px;
+                    Hint { text: root.changed-template ? "定时仍用已保存模板" : "留空使用默认模板"; font-size: 12px; horizontal-stretch: 1; }
+                    if root.changed-template: Tool {
+                        tip: "还原已保存模板";
+                        icon: @image-url("../icons/lucide/undo-2.svg");
+                        enabled: root.active && !root.sending && !root.template-saving;
+                        clicked => { root.template = root.saved-template; root.refresh(); }
+                    }
+                    Tool {
+                        text: "保存模板";
+                        enabled: root.active && root.changed-template && !root.template-saving && !root.sending && !root.loading && root.template-error == "";
+                        clicked => { root.action(Command.template); }
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        height: 26px;
+        spacing: 8px;
+        Glyph { source: @image-url("../icons/lucide/history.svg"); size: 15px; }
+        Hint { text: root.latest; horizontal-stretch: 1; }
+        Tool {
+            text: "发送记录";
+            accessible-label: "查看发送记录";
+            enabled: root.active;
+            height: 26px;
+            flat: true;
+            icon-size: 14px;
+            icon: @image-url("../icons/lucide/arrow-right.svg");
+            clicked => { root.navigate(3); }
+        }
+    }
+}

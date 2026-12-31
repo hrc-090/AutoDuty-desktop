@@ -1,0 +1,150 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Label, Hint, Tool, Style, Rule, Glyph, Badge } from "shared.slint";
+
+export struct ReviewItem { label: string, date: string, detail: string }
+
+export global Review {
+    in-out property <int> token;
+    in-out property <string> start;
+    in-out property <[bool]> weekdays: [true, true, true, true, true, false, false];
+    in-out property <bool> loading;
+    in property <string> error;
+    in property <string> summary;
+    in property <string> filename;
+    in property <[ReviewItem]> items;
+    in-out property <int> selected: -1;
+    callback prepare;
+    callback clear;
+    public function invalidate() {
+        token += 1;
+        selected = -1;
+        loading = true;
+    }
+    public function refresh() {
+        invalidate();
+        prepare();
+    }
+}
+
+export component ReviewPanel inherits VerticalLayout {
+    in property <bool> planning;
+    in property <bool> importing;
+    in property <string> question;
+    spacing: 11px;
+    // Drop the old confirmation immediately, but wait for a pause in typing
+    // before normalizing and planning a potentially large workbook.
+    delay := Timer {
+        running: false;
+        interval: 160ms;
+        triggered => { self.stop(); if root.planning { Review.prepare(); } }
+    }
+    Hint {
+        height: 22px;
+        text: root.planning ? root.question : root.importing
+            ? "仅导入首张工作表的值。替换" + root.question + "前会自动备份，已有草稿将归档。"
+            : "选择要恢复的" + root.question + "版本。恢复前会备份当前文件，最近 5 份备份保存在本机。";
+    }
+    if root.importing: HorizontalLayout {
+        height: 32px;
+        spacing: 8px;
+        Glyph { source: @image-url("../icons/lucide/file-spreadsheet.svg"); colorize: Style.accent; }
+        Label { text: Review.loading ? "请选择 Excel 工作簿…" : Review.filename; font-weight: 600; }
+    }
+    if root.planning: HorizontalLayout {
+        height: 34px;
+        spacing: 8px;
+        Label { text: "首个值日日期"; width: 100px; font-weight: 600; }
+        LineEdit {
+            accessible-label: "首个值日日期";
+            placeholder-text: "自动续排或输入 YYYY-MM-DD";
+            text <=> Review.start;
+            edited(t) => {
+                Review.invalidate();
+                if delay.running { delay.restart(); } else { delay.start(); }
+            }
+        }
+        Tool {
+            text: "自动续排";
+            selected: Review.start == "";
+            clicked => { delay.stop(); Review.start = ""; Review.refresh(); }
+        }
+    }
+    if root.planning: HorizontalLayout {
+        height: 34px;
+        spacing: 7px;
+        Label { text: "交接日"; width: 101px; font-weight: 600; }
+        for name[i] in ["一", "二", "三", "四", "五", "六", "日"]: Tool {
+            text: "周" + name;
+            width: 62px;
+            primary: self.selected;
+            selected: Review.weekdays[i];
+            accessible-checked: self.selected;
+            clicked => { delay.stop(); Review.weekdays[i] = !Review.weekdays[i]; Review.refresh(); }
+        }
+    }
+    if root.planning: Hint {
+        text: "交接日当天由本组值日，次日换组。下表显示实际值日日期。";
+        height: 20px;
+    }
+    Rule {}
+    HorizontalLayout {
+        height: 24px;
+        spacing: 8px;
+        Label { text: root.planning ? "排班预览" : root.importing ? "导入预览（前 5 行）" : "备份时间"; font-size: 15px; font-weight: 600; horizontal-stretch: 1; }
+        if Review.loading || Review.summary != "": Badge {
+            text: Review.loading ? "读取中…" : Review.summary;
+            foreground: Style.accent;
+            fill: Style.selected;
+        }
+    }
+    if !Review.loading && Review.error != "": Rectangle {
+        background: Style.caution;
+        border-radius: 6px;
+        height: 50px;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            Glyph { source: @image-url("../icons/lucide/info.svg"); size: 16px; colorize: Style.warning; }
+            Hint { text: Review.error; color: Style.warning; wrap: word-wrap; }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+        if !Review.loading && Review.items.length > 0: ListView {
+            for item[i] in Review.items: Rectangle {
+                height: root.planning ? 40px : root.importing ? 38px : 44px;
+                if root.importing: HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    Hint { text: item.label; width: 65px; }
+                    Label { text: item.date; color: i == 0 ? Style.accent : Style.ink; horizontal-stretch: 1; }
+                }
+                if root.planning: HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Hint { text: item.label; width: 70px; }
+                    Label { text: item.date; width: 268px; color: Style.accent; font-weight: 600; }
+                    Label { text: item.detail; horizontal-stretch: 1; }
+                }
+                if root.planning || root.importing: Rule { y: parent.height - 1px; }
+                if !root.planning && !root.importing: Tool {
+                    x: 1px;
+                    width: parent.width - 8px;
+                    height: 38px;
+                    text: item.label + "           " + item.date + "           " + item.detail;
+                    accessible-label: "选择" + item.label;
+                    accessible-description: item.date + "   " + item.detail;
+                    icon: self.selected ? @image-url("../icons/lucide/circle-check.svg") : @image-url("../icons/lucide/file-spreadsheet.svg");
+                    start: true;
+                    selected: i == Review.selected;
+                    enabled: Review.error == "";
+                    clicked => { Review.selected = i; }
+                }
+            }
+        }
+    }
+}

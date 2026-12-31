@@ -1,4 +1,4 @@
-"""Collect the licenses of the dependencies in the locked Windows build."""
+"""Collect the licenses of the dependencies in the locked build for a given target."""
 import json
 from pathlib import Path
 import subprocess
@@ -20,8 +20,11 @@ def visit(key):
 
 
 visit(metadata["resolve"]["root"])
-with open("release/NOTICE.txt", "w", encoding="utf8") as notice:
+output = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("release/NOTICE.txt")
+with output.open("w", encoding="utf8") as notice:
     print(Path("fonts/OFL.txt").read_text(encoding="utf8"), file=notice)
+    print("Lucide 0.577.0 https://lucide.dev", file=notice)
+    print(Path("icons/lucide/LICENSE").read_text(encoding="utf8"), file=notice)
     for package in metadata["packages"]:
         if package["id"] not in seen or not package["source"]:
             continue

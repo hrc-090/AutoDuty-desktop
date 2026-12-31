@@ -1,6 +1,9 @@
-use crate::{Config, ConfigPatch, Preview, Result, Workbooks, config::Settings, dates, storage};
+use crate::{
+    Config, ConfigPatch, Preview, Result, Workbooks, config::Settings, dates, notification_url,
+    storage,
+};
 use chrono::{Local, NaiveDate, NaiveDateTime};
-use reqwest::{blocking::Client, header::CONTENT_TYPE, redirect::Policy};
+use reqwest::{Url, blocking::Client, header::CONTENT_TYPE, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf, sync::Mutex, time::Duration};
 
@@ -86,6 +89,9 @@ impl Service {
         patch: ConfigPatch,
         apply: impl Fn(&Config, &Config) -> Result<()>,
     ) -> Result<Config> {
+        if let Some(template) = &patch.duty_template {
+            self.workbooks.validate_template(template)?;
+        }
         self.settings.set(patch, apply)
     }
 
@@ -117,22 +123,37 @@ impl Service {
 
     // Only this entry point is exposed to the renderer. An expected preview is mandatory.
     pub fn execute(&self, options: Options) -> Result<Entry> {
-        self.run(Source::Manual, Some(options), Local::now().naive_local())
+        self.run(Source::Manual, Some(options), None)
+    }
+
+    /// Bind a manual confirmation to the exact saved address, including path
+    /// and query. Only the origin is displayed, and neither is logged.
+    pub fn execute_for(&self, options: Options, confirmed_url: &str) -> Result<Entry> {
+        self.run(Source::Manual, Some(options), Some(confirmed_url))
     }
 
     pub fn trigger(&self, source: Source) -> Result<Entry> {
         if source == Source::Manual {
             return Err("手动发送需要先核对预览".into());
         }
-        self.run(source, None, Local::now().naive_local())
+        self.run(source, None, None)
     }
 
-    fn run(&self, source: Source, options: Option<Options>, now: NaiveDateTime) -> Result<Entry> {
+    fn run(
+        &self,
+        source: Source,
+        options: Option<Options>,
+        confirmed_url: Option<&str>,
+    ) -> Result<Entry> {
         let config = self.config();
+        check_switches(&config, &source)?;
+        if confirmed_url.is_some_and(|url| url != config.api_url) {
+            return Err("接收地址已变化，请重新确认".into());
+        }
         let date = target(
             options.as_ref().and_then(|o| o.manual_date.as_deref()),
             &config,
-            now,
+            Local::now().naive_local(),
         )?;
         let mut entry = Entry {
             time: None,
@@ -161,7 +182,7 @@ impl Service {
             state.in_flight.insert(date);
         }
         // Do not hold a lock while reading workbooks or waiting on the network.
-        let result = self.deliver(date, &config, options.as_ref());
+        let result = self.deliver(date, &config, options.as_ref(), &entry.source);
         self.delivery
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -169,14 +190,20 @@ impl Service {
             .remove(&date);
         entry.time = Some(Local::now().timestamp_millis());
         entry.success = result.is_ok();
-        entry.message = result.err().unwrap_or_else(|| "发送成功".into());
+        entry.message = result.unwrap_or_else(|error| error);
         if self.remember(&entry).is_err() {
             entry.message.push_str("（记录未保存）");
         }
         Ok(entry)
     }
 
-    fn deliver(&self, date: NaiveDate, config: &Config, manual: Option<&Options>) -> Result<()> {
+    fn deliver(
+        &self,
+        date: NaiveDate,
+        config: &Config,
+        manual: Option<&Options>,
+        source: &Source,
+    ) -> Result<String> {
         let template = manual
             .and_then(|o| o.template.as_deref())
             .unwrap_or(&config.duty_template);
@@ -200,19 +227,36 @@ impl Service {
         {
             return Err("安排已变化，请核对新预览后再次发送".into());
         }
-        if config.api_url.is_empty() {
-            return Err("请先在设置中填写 API 地址".into());
+        let url = notification_url(&config.api_url)?.ok_or("请先在设置中填写接收地址")?;
+        let latest = self.config();
+        check_switches(&latest, source)?;
+        if *source == Source::Scheduled && !latest.auto_notify {
+            return Err("定时发送已关闭".into());
         }
-        post(&config.api_url, text)
+        if latest.api_url != config.api_url {
+            return Err("接收地址已变化，请重新确认".into());
+        }
+        post(url, text)
     }
+}
+
+fn check_switches(config: &Config, source: &Source) -> Result<()> {
+    if !config.url_enabled {
+        return Err("URL 发送已关闭，请在系统设置中开启".into());
+    }
+    if *source == Source::Protocol && !config.register_protocol {
+        return Err("duty:// 调用已关闭".into());
+    }
+    Ok(())
 }
 
 // The original receiver consumes raw UTF-8 despite its legacy form content type.
 // An HTTP redirect must not forward a roster to another endpoint.
-fn post(url: &str, text: String) -> Result<()> {
+fn post(url: Url, text: String) -> Result<String> {
     let client = Client::builder()
         .timeout(Duration::from_secs(15))
         .redirect(Policy::none())
+        .retry(reqwest::retry::never())
         .build()
         .map_err(|_| "无法初始化网络连接")?;
     let response = client
@@ -227,9 +271,12 @@ fn post(url: &str, text: String) -> Result<()> {
                 "发送失败，请检查网络和 API 地址"
             }
         })?;
-    if response.status().is_success() {
-        Ok(())
+    let status = response.status();
+    if status.is_success() {
+        Ok(format!("发送成功 · HTTP {}", status.as_u16()))
+    } else if status.is_redirection() {
+        Err(format!("发送失败：HTTP {}，未跟随重定向", status.as_u16()))
     } else {
-        Err(format!("发送失败：HTTP {}", response.status().as_u16()))
+        Err(format!("发送失败：HTTP {}", status.as_u16()))
     }
 }

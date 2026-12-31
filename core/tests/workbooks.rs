@@ -95,9 +95,11 @@ fn assignment_skips_blank_separator_and_remarks_and_keeps_previous_boundary() {
         .unwrap();
     assert_eq!(result.assigned, 1);
     let after = books.snapshot(DUTY).unwrap();
-    assert_eq!(after.date_index, Some(2));
+    assert_eq!(after.date_index, Some(0));
+    let mut data = data;
+    data.date_first().unwrap();
     assert_eq!(&after.table.rows[..3], &data.rows[..3]);
-    assert_eq!(after.table.rows[3][2], "2026-06-02~2026-06-05");
+    assert_eq!(after.table.rows[3][0], "2026-06-02~2026-06-05");
     assert_eq!(
         s.preview(Some("2026-06-03"), Some("{值日生}"))
             .unwrap()
@@ -371,9 +373,9 @@ fn import_serials_only_in_date_column_then_import_undated_names() {
     let import = || b.edit(DUTY, Edit::Import(path.clone()), &b.version(DUTY).unwrap());
     assert!(import().unwrap().success);
     let data = b.read(DUTY).unwrap();
-    assert_eq!(data.rows[0], ["46174", "2026-06-01"]);
-    assert_eq!(data.rows[1], ["甲", "2026-06-03"]);
-    assert_eq!(data.rows[2], ["乙", "6.2"]);
+    assert_eq!(data.rows[0], ["2026-06-01", "46174"]);
+    assert_eq!(data.rows[1], ["2026-06-03", "甲"]);
+    assert_eq!(data.rows[2], ["6.2", "乙"]);
     let mut roster = Workbook::new();
     roster
         .add_worksheet()
@@ -421,4 +423,354 @@ fn dashboard_uses_one_snapshot_but_subsequent_previews_recheck_both_books() {
     save(books, DUTY, table(HEADERS, &[&["2026-06-02", "zs"]]));
     assert!(books.roster().unwrap().preview(day, "").duty_text.is_none());
     assert_eq!(roster.preview(day, "{扫地}").duty_text.unwrap(), "张三");
+}
+
+#[test]
+fn planning_is_read_only_and_shows_real_duty_days_over_a_weekend_and_new_year() {
+    let day = |s: &str| autoduty_core::manual_date(s).unwrap();
+    let today = day("2026-12-31");
+    let automatic = day("2027-01-01");
+    let data = table(
+        &["值日日期", "扫地", "备注"],
+        &[
+            &["", " 甲 ", ""],
+            &["", "", "跳过"],
+            &["", "乙", ""],
+            &["", "丙", ""],
+        ],
+    );
+    let plan = data
+        .plan_assignment(&[1, 2, 3, 4, 5], today, automatic, None)
+        .unwrap();
+    assert_eq!(plan.previous, None);
+    assert_eq!(plan.assignments.len(), 3);
+    assert_eq!(plan.assignments[0].row, 0);
+    assert_eq!(plan.assignments[0].period.first, automatic);
+    assert_eq!(plan.assignments[0].period.last, automatic);
+    assert_eq!(plan.assignments[1].row, 2);
+    assert_eq!(plan.assignments[1].period.first, day("2027-01-02"));
+    assert_eq!(plan.assignments[1].period.last, day("2027-01-04"));
+    assert_eq!(plan.table.rows[0], ["2026-12-31~2027-01-01", "甲", ""]);
+    assert_eq!(plan.table.rows[1][0], "");
+    assert_eq!(plan.table.rows[2][0], "2027-01-01~2027-01-04");
+    assert_eq!(data.rows[0][1], " 甲 ");
+    assert!(data.rows.iter().all(|r| r[0].is_empty()));
+    let (_dir, service) = fixture();
+    save(&service.workbooks, DUTY, plan.table);
+    for (date, name) in [
+        ("2027-01-01", "甲"),
+        ("2027-01-02", "乙"),
+        ("2027-01-04", "乙"),
+        ("2027-01-05", "丙"),
+    ] {
+        assert_eq!(
+            service
+                .preview(Some(date), Some("{值日生}"))
+                .unwrap()
+                .duty_text
+                .as_deref(),
+            Some(name)
+        );
+    }
+}
+
+#[test]
+fn plan_continues_latest_day_or_starts_later_without_overlapping_existing_rows() {
+    let day = |s: &str| autoduty_core::manual_date(s).unwrap();
+    let today = day("2026-06-01");
+    let data = table(
+        HEADERS,
+        &[&["2026-06-05", "甲"], &["", "乙"], &["2026-06-04", "丙"]],
+    );
+    let plan = |first| data.plan_assignment(&[1, 5], today, today, first);
+    let initial = plan(None).unwrap();
+    assert_eq!(initial.previous, Some(day("2026-06-05")));
+    assert_eq!(initial.table.rows[1][0], "2026-06-05~2026-06-08");
+    assert_eq!(initial.table.rows[0], data.rows[0]);
+    assert_eq!(initial.table.rows[2], data.rows[2]);
+    let later = plan(Some(day("2026-06-10"))).unwrap();
+    assert_eq!(later.table.rows[1][0], "2026-06-09~2026-06-12");
+    for first in ["2026-06-05", "2026-06-01"] {
+        assert!(plan(Some(day(first))).is_err());
+    }
+    // The final Friday is representable. Waiting until the next Monday is not.
+    let end = day("9999-12-31");
+    assert_eq!(plan(Some(end)).unwrap().assignments[0].period.last, end);
+    assert!(data.plan_assignment(&[1], today, today, Some(end)).is_err());
+    for days in [vec![], vec![0], vec![8]] {
+        assert!(data.plan_assignment(&days, today, today, None).is_err());
+    }
+    assert!(
+        later
+            .table
+            .plan_assignment(&[1], today, today, None)
+            .is_err()
+    );
+    assert!(
+        Table::default()
+            .plan_assignment(&[1], today, today, None)
+            .is_err()
+    );
+}
+
+#[test]
+fn new_year_plans_do_not_double_book_yearless_excel_dates() {
+    let day = |s: &str| autoduty_core::manual_date(s).unwrap();
+    let today = day("2026-12-31");
+    let next = day("2027-01-01");
+    let mut data = table(HEADERS, &[&["1.1", "甲"], &["", "乙"]]);
+    for start in [today, next] {
+        // Friday is the first handover, covering Friday in both plans.
+        let error = data
+            .plan_assignment(&[5], today, today, Some(start))
+            .unwrap_err();
+        assert!(error.contains("重叠") && error.contains("年份"), "{error}");
+        assert_eq!(data.rows[1][0], "");
+    }
+    data.rows[0][0] = "2026-01-01".into();
+    let plan = data
+        .plan_assignment(&[5], today, today, Some(today))
+        .unwrap();
+    assert_eq!(plan.table.assignment_row(next).unwrap(), 1);
+    assert_eq!(plan.table.rows[0], data.rows[0]);
+}
+
+#[test]
+fn long_plans_check_repeating_dates_in_the_intervening_year() {
+    let date = |s| autoduty_core::manual_date(s).unwrap();
+    let today = date("2026-06-01");
+    let first = date("2026-12-28");
+    let mut data = table(HEADERS, &[&["6.1", "甲"]]);
+    // 54 Monday handovers cover 2027-06-01, but neither 2026-06-01 nor 2028-06-01.
+    data.rows.extend(vec![vec![String::new(), "乙".into()]; 54]);
+    let plan = data.plan_assignment(&[1], today, today, Some(first));
+    assert!(matches!(plan, Err(e) if e.contains("重叠") && e.contains("年份")));
+    data.rows[0][0] = "2026-06-01".into();
+    let plan = data
+        .plan_assignment(&[1], today, today, Some(first))
+        .unwrap();
+    assert_eq!(
+        plan.assignments.last().unwrap().period.last,
+        date("2028-01-03")
+    );
+    assert!(plan.table.assignment_row(date("2027-06-01")).is_ok());
+}
+
+#[test]
+fn template_distinguishes_each_duty_day_from_the_excel_handover_range() {
+    let (_dir, service) = fixture();
+    let span = "2026-12-31~2027-01-04";
+    save(&service.workbooks, DUTY, table(HEADERS, &[&[span, "甲"]]));
+    let template = "{目标日期} {目标星期} {值日生}（{日期}）";
+    for (d, weekday) in [
+        ("2027-01-01", "星期五"),
+        ("2027-01-03", "星期日"),
+        ("2027-01-04", "星期一"),
+    ] {
+        let result = service.preview(Some(d), Some(template)).unwrap();
+        assert_eq!(
+            result.duty_text.unwrap(),
+            format!("{d} {weekday} 甲（{span}）")
+        );
+    }
+    // A pre-existing exact header stays authoritative.
+    save(
+        &service.workbooks,
+        DUTY,
+        table(
+            &["值日日期", "扫", "目标日期"],
+            &[&[span, "甲", "旧模板字段"]],
+        ),
+    );
+    assert_eq!(
+        service
+            .preview(Some("2027-01-01"), Some("{目标日期}"))
+            .unwrap()
+            .duty_text
+            .as_deref(),
+        Some("旧模板字段")
+    );
+}
+
+#[test]
+fn draft_fill_does_not_commit_anything_until_both_workbooks_are_valid() {
+    let (_dir, service) = fixture();
+    let b = &service.workbooks;
+    let old = b.snapshot(DUTY).unwrap();
+    let mut draft = old.table.clone();
+    draft.rows[1][2] = "zs".into();
+    let aliases = fs::read(b.path(ALIAS)).unwrap();
+    fs::write(b.path(ALIAS), b"invalid").unwrap();
+    assert!(
+        b.edit(DUTY, Edit::FillDraft(draft.clone()), &old.version)
+            .is_err()
+    );
+    assert_eq!(b.version(DUTY).unwrap(), old.version);
+    fs::write(b.path(ALIAS), aliases).unwrap();
+    let saved = b.edit(DUTY, Edit::FillDraft(draft), &old.version).unwrap();
+    assert!(saved.success);
+    assert_eq!(b.read(DUTY).unwrap().rows[1][2], "张三");
+}
+
+#[test]
+fn reviewed_import_checks_both_files_and_never_writes_during_preview() {
+    use autoduty_core::ImportPlan;
+    let (dir, service) = fixture();
+    let b = &service.workbooks;
+    let original = b.version(DUTY).unwrap();
+    let path = dir.path().join("新表.xlsx");
+    let source = |name: &str| {
+        let mut file = Workbook::new();
+        file.add_worksheet()
+            .write_column(0, 0, ["扫地", name])
+            .unwrap();
+        file.save(&path).unwrap();
+    };
+    let read = || ImportPlan::read(DUTY, path.clone()).unwrap();
+    source("甲");
+    let plan = read();
+    assert!(plan.added_date());
+    assert_eq!(plan.table(), &table(HEADERS, &[&["", "甲"]]));
+    assert_eq!(b.version(DUTY).unwrap(), original);
+    assert!(b.backups(DUTY).unwrap().is_empty());
+    source("乙");
+    assert!(
+        b.edit(DUTY, Edit::ReviewedImport(plan), &original)
+            .unwrap_err()
+            .contains("源文件已更改")
+    );
+    assert_eq!(b.version(DUTY).unwrap(), original);
+    assert!(
+        b.edit(
+            ALIAS,
+            Edit::ReviewedImport(read()),
+            &b.version(ALIAS).unwrap()
+        )
+        .is_err()
+    );
+    let pending = read();
+    let newer = save(b, DUTY, table(HEADERS, &[&["", "新内容"]]));
+    assert!(
+        b.edit(DUTY, Edit::ReviewedImport(pending), &original)
+            .unwrap()
+            .conflict
+    );
+    assert_eq!(b.version(DUTY).unwrap(), newer);
+    let result = b.edit(DUTY, Edit::ReviewedImport(read()), &newer).unwrap();
+    assert!(result.success);
+    assert_eq!(b.read(DUTY).unwrap(), table(HEADERS, &[&["", "乙"]]));
+    let mut invalid = Workbook::new();
+    invalid
+        .add_worksheet()
+        .write_column(0, 0, ["值日日期", "2026-02-30"])
+        .unwrap();
+    invalid.save(&path).unwrap();
+    assert!(ImportPlan::read(DUTY, path).is_err());
+    assert_eq!(b.version(DUTY).unwrap(), result.version);
+}
+
+#[test]
+fn month_lookup_handles_leap_days_yearless_dates_and_per_day_conflicts() {
+    let (_dir, s) = fixture();
+    let b = &s.workbooks;
+    // External spreadsheets may contain overlapping dates; a conflict must
+    // only affect the actual days shared by the two groups.
+    let mut file = Workbook::new();
+    let sheet = file.add_worksheet();
+    sheet
+        .write_row(0, 0, ["值日日期", "岗位", "岗位", "擦窗"])
+        .unwrap();
+    for (i, (date, person)) in [
+        ("2028-02-26~2028-03-01", "甲"),
+        ("2028-02-29", "乙"),
+        ("12.30~1.1", "丙"),
+        ("9999-12-31", "丁"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sheet.write_row(i as u32 + 1, 0, [date, person]).unwrap();
+    }
+    file.save(b.path(DUTY)).unwrap();
+    let roster = b.roster().unwrap();
+    assert_eq!(roster.example_field(), Some("擦窗"));
+    let preview = |date| roster.preview(autoduty_core::manual_date(date).unwrap(), "{值日生}");
+    for d in ["2026-12-31", "2027-01-01", "2027-12-31", "2028-01-01"] {
+        assert_eq!(preview(d).duty_text.as_deref(), Some("丙"));
+    }
+    assert_eq!(preview("2028-02-28").duty_text.as_deref(), Some("甲"));
+    let conflict = preview("2028-02-29");
+    assert!(!conflict.is_unassigned() && conflict.duty_text.is_none());
+    assert!(conflict.message.unwrap().contains("第 2、3 行"));
+    assert_eq!(preview("2028-03-01").duty_text.as_deref(), Some("甲"));
+    assert!(preview("2028-03-02").is_unassigned());
+    assert!(preview("2028-02-26").is_unassigned());
+    assert!(preview("9998-06-01").is_unassigned());
+    let mut editable = b.read(DUTY).unwrap();
+    let selected = autoduty_core::manual_date("2028-03-01").unwrap();
+    assert_eq!(editable.assignment_row(selected), Ok(0));
+    editable.rows.swap(0, 2);
+    assert_eq!(editable.assignment_row(selected), Ok(2));
+    assert!(
+        editable
+            .assignment_row(selected.pred_opt().unwrap())
+            .is_err()
+    );
+    editable.rows[2].clear();
+    assert!(editable.assignment_row(selected).is_err());
+    assert!(!b.path(DUTY).with_extension("draft").exists());
+    assert!(s.history().unwrap().is_empty());
+}
+
+#[test]
+fn opening_a_legacy_sheet_is_read_only_and_first_save_migrates_exactly_once() {
+    let (_dir, app) = fixture();
+    let books = &app.workbooks;
+    let path = books.path(DUTY);
+    let mut old = Workbook::new();
+    let sheet = old.add_worksheet();
+    sheet
+        .write_row(0, 0, ["组次", "扫地", "值日时间", "拖地"])
+        .unwrap();
+    sheet
+        .write_row(1, 0, ["一", "甲", "2026-06-01", "乙"])
+        .unwrap();
+    sheet
+        .write_row(2, 0, ["二", "丙", "2026-06-02", "丁"])
+        .unwrap();
+    old.save(&path).unwrap();
+    let original = fs::read(&path).unwrap();
+    let snap = books.snapshot(DUTY).unwrap();
+    assert_eq!(snap.source_date_index, Some(2));
+    assert_eq!(snap.date_index, Some(0));
+    assert_eq!(
+        snap.table,
+        table(
+            &["值日时间", "组次", "扫地", "拖地"],
+            &[
+                &["2026-06-01", "一", "甲", "乙"],
+                &["2026-06-02", "二", "丙", "丁"]
+            ]
+        )
+    );
+    assert_eq!(
+        app.preview(Some("2026-06-02"), Some("{值日时间} {组次} {扫地} {拖地}"))
+            .unwrap()
+            .duty_text
+            .as_deref(),
+        Some("2026-06-02 二 丙 丁")
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(books.backups(DUTY).unwrap().is_empty());
+    let new_version = save(books, DUTY, snap.table.clone());
+    assert_ne!(snap.version, new_version);
+    assert_eq!(books.snapshot(DUTY).unwrap().source_date_index, Some(0));
+    assert_eq!(save(books, DUTY, snap.table), new_version);
+    assert_eq!(books.backups(DUTY).unwrap().len(), 1);
+    let file = fs::read_dir(path.parent().unwrap().join("backups/duty"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(file.path()).unwrap(), original);
 }

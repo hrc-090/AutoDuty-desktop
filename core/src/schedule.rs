@@ -15,14 +15,14 @@ impl Schedule {
             last_check: now,
             last_fired: None,
             hour: config.switch_hour,
-            enabled: config.auto_notify && !config.api_url.is_empty(),
+            enabled: config.url_enabled && config.auto_notify && !config.api_url.is_empty(),
         }
     }
 
     pub fn tick(&mut self, now: NaiveDateTime, config: &Config) -> bool {
         let previous = self.last_check;
         self.last_check = now;
-        let enabled = config.auto_notify && !config.api_url.is_empty();
+        let enabled = config.url_enabled && config.auto_notify && !config.api_url.is_empty();
         if self.hour != config.switch_hour || self.enabled != enabled {
             self.hour = config.switch_hour;
             self.enabled = enabled;

@@ -1,0 +1,70 @@
+import { ListView } from "std-widgets.slint";
+import { Style, Label, Rule, Hint, Tool, Glyph } from "shared.slint";
+
+export struct HistoryRow { time: string, source: string, date: string, result: string, success: bool }
+
+component Entry inherits Rectangle {
+    in property <bool> header;
+    in property <HistoryRow> item;
+    height: header ? 40px : 52px;
+    background: header ? Style.soft : Style.surface;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        Label { width: 154px; text: root.header ? "发送时间" : root.item.time; color: root.header ? Style.muted : Style.ink; }
+        Label { width: 70px; text: root.header ? "来源" : root.item.source; color: Style.muted; }
+        Label { width: 114px; text: root.header ? "值日日期" : root.item.date; color: root.header ? Style.muted : Style.ink; }
+        if !root.header: Glyph {
+            source: root.item.success ? @image-url("../icons/lucide/circle-check.svg") : @image-url("../icons/lucide/circle-x.svg");
+            colorize: root.item.success ? Style.success : Style.danger;
+        }
+        Label {
+            text: root.header ? "发送结果" : root.item.result;
+            wrap: word-wrap;
+            color: root.header ? Style.muted : root.item.success ? Style.success : Style.danger;
+        }
+    }
+    Rule { y: parent.height - 1px; }
+}
+
+export component HistoryPage inherits VerticalLayout {
+    horizontal-stretch: 1;
+    in-out property <int> filter;
+    in property <[HistoryRow]> history;
+    callback reload;
+    spacing: 14px;
+    HorizontalLayout {
+        height: 34px;
+        spacing: 6px;
+        for option[i] in ["全部", "发送成功", "发送失败"]: Tool {
+            text: option;
+            flat: true;
+            selected: i == root.filter;
+            clicked => { root.filter = i; root.reload(); }
+        }
+        Hint { text: "共 " + root.history.length + " 条"; horizontal-alignment: right; }
+        Tool { icon: @image-url("../icons/lucide/refresh-cw.svg"); tip: "刷新记录"; flat: true; clicked => { root.reload(); } }
+    }
+    Rectangle {
+        background: Style.surface;
+        VerticalLayout {
+            Entry { header: true; }
+            if root.history.length > 0: ListView {
+                for row in root.history: Entry { item: row; }
+            }
+            if root.history.length == 0: VerticalLayout {
+                alignment: center;
+                spacing: 12px;
+                Rectangle {
+                    height: 36px;
+                    Glyph { size: 36px; source: @image-url("../icons/lucide/inbox.svg"); }
+                }
+                Hint {
+                    horizontal-alignment: center;
+                    text: root.filter == 0 ? "暂无发送记录" : root.filter == 1 ? "暂无成功记录" : "暂无失败记录";
+                }
+            }
+        }
+    }
+}

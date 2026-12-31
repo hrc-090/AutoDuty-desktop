@@ -1,0 +1,92 @@
+import { TextEdit } from "std-widgets.slint";
+import { Panel, Tool, Heading, Style, Glyph, Hint, IconTile, Command } from "shared.slint";
+
+import { Review, ReviewPanel } from "review.slint";
+
+export component Confirmation inherits FocusScope {
+    focus-on-tab-navigation: false;
+    focus-on-click: false;
+    in property <Command> command;
+    in property <string> question;
+    in property <string> target;
+    in property <string> recipient;
+    callback open-backups;
+    private property <bool> reviewing: command == Command.assign || command == Command.restore || command == Command.load-file;
+    callback dismiss;
+    callback accept-command;
+    private property <bool> danger: command == Command.restore || command == Command.overwrite || command == Command.delete || command == Command.load-file;
+    private property <string> operation: command == Command.send ? "发送消息"
+        : command == Command.assign ? "分配日期" : command == Command.fill ? "填充姓名"
+        : command == Command.overwrite ? "覆盖 Excel" : command == Command.reload ? "重新读取 Excel"
+        : command == Command.load-file ? "导入表格" : command == Command.restore ? "恢复备份" : "删除行";
+    public function begin() {
+        if command == Command.assign { Review.weekdays = [true, true, true, true, true, false, false]; }
+        if reviewing { Review.start = ""; Review.refresh(); }
+        cancel.focus();
+    }
+    changed command => {
+        if root.command == Command.idle { Review.clear(); }
+    }
+    capture-key-pressed(e) => {
+        if e.text == Key.Escape { dismiss(); return accept; }
+        return reject;
+    }
+    Rectangle { background: #0a181ab0; TouchArea {} }
+    Panel {
+        width: min(root.reviewing ? 632px : 546px, root.width - 32px);
+        height: root.command == Command.send ? 354px : root.command == Command.assign ? 510px : root.command == Command.restore ? 452px : root.command == Command.load-file ? 486px : 222px;
+        VerticalLayout {
+            padding: 22px;
+            spacing: 16px;
+            HorizontalLayout {
+                height: 38px;
+                spacing: 11px;
+                IconTile {
+                    source: root.danger ? @image-url("../icons/lucide/triangle-alert.svg")
+                        : root.command == Command.send ? @image-url("../icons/lucide/send.svg") : @image-url("../icons/lucide/info.svg");
+                    foreground: root.danger ? Style.danger : Style.accent;
+                    fill: root.danger ? Style.negative : Style.selected;
+                    size: 38px;
+                }
+                Heading { text: root.command == Command.restore ? root.question + "备份与恢复" : root.operation; font-size: 20px; }
+            }
+            if root.command == Command.send: VerticalLayout {
+                spacing: 4px;
+                Hint { text: "值日日期  " + root.target; height: 20px; }
+                Hint { text: "接收端  " + root.recipient; height: 20px; }
+            }
+            if root.reviewing: ReviewPanel {
+                planning: root.command == Command.assign;
+                importing: root.command == Command.load-file;
+                question: root.question;
+            }
+            if !root.reviewing: TextEdit {
+                text: root.question;
+                accessible-label: root.command == Command.send ? "确认发送内容" : "操作说明";
+                read-only: true;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                height: 34px;
+                spacing: 10px;
+                if root.command == Command.restore && !Review.loading && Review.items.length > 0: Tool {
+                    text: "打开备份目录";
+                    flat: true;
+                    icon: @image-url("../icons/lucide/external-link.svg");
+                    clicked => { root.open-backups(); }
+                }
+                Rectangle {}
+                cancel := Tool { text: "取消"; clicked => { root.dismiss(); } }
+                Tool {
+                    text: root.operation;
+                    accessible-label: "确认" + root.operation;
+                    enabled: !root.reviewing || (!Review.loading && Review.error == "" && Review.items.length > 0
+                        && (root.command != Command.restore || Review.selected >= 0));
+                    primary: true;
+                    danger: root.danger;
+                    clicked => { root.accept-command(); }
+                }
+            }
+        }
+    }
+}

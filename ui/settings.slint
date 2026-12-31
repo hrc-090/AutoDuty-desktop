@@ -1,0 +1,232 @@
+import { AboutSlint, LineEdit, Switch, ScrollView } from "std-widgets.slint";
+import { Style, Panel, Heading, Hint, Tool, Label, Glyph, IconTile, Badge, Rule, Command } from "shared.slint";
+
+component SectionTitle inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> description;
+    height: 45px;
+    spacing: 11px;
+    IconTile { source: root.icon; size: 38px; }
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        Heading { text: root.title; height: 22px; }
+        Hint { text: root.description; height: 18px; }
+    }
+}
+
+export component SettingsPage inherits VerticalLayout {
+    in property <bool> windows-host;
+    in property <string> version;
+    in-out property <string> url;
+    in property <string> saved-url;
+    in property <string> url-error;
+    in property <bool> saving;
+    in property <bool> modified;
+    callback revert;
+    in-out property <string> hour;
+    in property <string> hour-error;
+    in-out property <bool> auto-save;
+    in-out property <bool> url-enabled;
+    in-out property <bool> desktop-notify;
+    in-out property <bool> close-to-tray;
+    in-out property <bool> automatic;
+    in-out property <bool> startup;
+    in-out property <bool> hidden;
+    in-out property <bool> protocol;
+    in-out property <bool> updates;
+    in-out property <int> theme;
+    callback action(Command);
+    spacing: 12px;
+    body := ScrollView {
+        content-width: self.visible-width;
+        content-height: form.preferred-height;
+        form := VerticalLayout {
+            width: body.visible-width;
+            height: self.preferred-height;
+            padding-right: 9px;
+            padding-bottom: 2px;
+            spacing: 12px;
+            Panel {
+                height: 256px;
+                VerticalLayout {
+                    padding: 15px;
+                    spacing: 9px;
+                    SectionTitle {
+                        title: "通知与交接";
+                        icon: @image-url("../icons/lucide/send.svg");
+                        description: "设置接收值日消息的服务地址与每日交接时间。";
+                    }
+                    HorizontalLayout {
+                        height: 25px;
+                        spacing: 8px;
+                        Label { text: "接收地址"; font-weight: 600; horizontal-stretch: 1; }
+                        Switch { text: "URL 发送"; enabled: !root.saving; checked <=> root.url-enabled; }
+                        Badge {
+                            text: root.url-error != "" ? "格式有误" : root.url != root.saved-url ? "未保存"
+                                : root.saved-url == "" ? "未配置" : "已保存";
+                            foreground: root.url-error != "" ? Style.danger : root.url != root.saved-url ? Style.warning : Style.muted;
+                            fill: root.url-error != "" ? Style.negative : root.url != root.saved-url ? Style.caution : Style.soft;
+                        }
+                    }
+                    LineEdit {
+                        height: 34px;
+                        text <=> root.url;
+                        accessible-label: "接收地址";
+                        enabled: !root.saving;
+                        placeholder-text: "https://example.com/webhook";
+                    }
+                    Hint {
+                        height: 21px;
+                        color: root.url-error != "" ? Style.danger : Style.muted;
+                        text: root.url-error != "" ? root.url-error : !root.url-enabled ? "关闭后保留地址，暂停手动、定时、托盘和协议发送。" : "通过 HTTP(S) POST 发送。保存设置时只校验地址格式。";
+                    }
+                    Rule {}
+                    HorizontalLayout {
+                        height: 50px;
+                        spacing: 9px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 3px;
+                            Label { text: "每日交接"; font-weight: 600; height: 20px; }
+                            Hint { text: "交接后，自动日期切换到次日。"; height: 19px; }
+                        }
+                        LineEdit {
+                            width: 58px;
+                            text <=> root.hour;
+                            accessible-label: "交接整点";
+                            enabled: !root.saving;
+                            placeholder-text: "0–23";
+                        }
+                        Hint { text: ":00"; width: 33px; }
+                        Rectangle { width: 1px; height: 30px; background: Style.line; }
+                        Switch {
+                            text: "定时发送";
+                            enabled: !root.saving;
+                            checked <=> root.automatic;
+                        }
+                    }
+                }
+            }
+            Panel {
+                height: 115px;
+                VerticalLayout {
+                    padding: 15px;
+                    spacing: 5px;
+                    HorizontalLayout {
+                        height: 37px;
+                        spacing: 5px;
+                        Label { text: "界面主题"; width: 74px; font-weight: 600; }
+                        for option[i] in ["跟随系统", "浅色", "深色"]: Tool {
+                            text: option;
+                            selected: i == root.theme;
+                            enabled: !root.saving;
+                            clicked => { root.theme = i; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Switch { text: "表格自动保存"; enabled: !root.saving; checked <=> root.auto-save; }
+                    }
+                    Hint { text: root.auto-save ? "停止编辑 1.5 秒后写入 Excel，切换页面和关闭时也会保存。" : "仅自动保留本地草稿，按 Ctrl+S 写入 Excel。"; }
+                }
+            }
+            Panel {
+                height: root.windows-host ? 268px : 220px;
+                VerticalLayout {
+                    padding: 15px;
+                    spacing: 9px;
+                    SectionTitle {
+                        title: "启动与系统集成";
+                        icon: @image-url("../icons/lucide/monitor.svg");
+                        description: "开机自启在当前用户登录桌面时生效。";
+                    }
+                    HorizontalLayout {
+                        height: 36px;
+                        Switch { text: "开机自启"; enabled: !root.saving; checked <=> root.startup; }
+                        Switch { text: "启动时检查更新"; enabled: !root.saving; checked <=> root.updates; }
+                        Switch { text: "桌面通知"; enabled: !root.saving; checked <=> root.desktop-notify; }
+                    }
+                    if root.windows-host: HorizontalLayout {
+                        height: 36px;
+                        Switch { text: "开机时隐藏到托盘"; enabled: !root.saving && root.startup; checked <=> root.hidden; }
+                        Switch { text: "关闭窗口时收起到托盘"; enabled: !root.saving; checked <=> root.close-to-tray; }
+                    }
+                    Rule {}
+                    HorizontalLayout {
+                        height: 36px;
+                        Switch { text: "URL 调用"; enabled: !root.saving; checked <=> root.protocol; }
+                        Hint { text: "允许其他应用通过 duty://send 直接发送已保存的排班。"; horizontal-alignment: right; }
+                    }
+                    Hint { text: !root.url-enabled ? "URL 发送已关闭，所有发送入口已暂停。" : "启用后无需二次确认，请仅从可信来源打开链接。"; color: root.protocol ? Style.warning : Style.muted; }
+                }
+            }
+            Panel {
+                height: 181px;
+                VerticalLayout {
+                    padding: 15px;
+                    spacing: 9px;
+                    HorizontalLayout {
+                        height: 45px;
+                        spacing: 9px;
+                        SectionTitle {
+                            horizontal-stretch: 1;
+                            title: "关于 AutoDuty";
+                            icon: @image-url("../icons/lucide/info.svg");
+                            description: "版本 " + root.version;
+                        }
+                        Tool {
+                            text: "检查更新";
+                            icon: @image-url("../icons/lucide/refresh-cw.svg");
+                            clicked => { root.action(Command.update); }
+                        }
+                        Tool {
+                            text: "下载页面";
+                            icon: @image-url("../icons/lucide/external-link.svg");
+                            clicked => { root.action(Command.download); }
+                        }
+                    }
+                    Rule {}
+                    HorizontalLayout {
+                        AboutSlint { width: 190px; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+    }
+    Rule {}
+    HorizontalLayout {
+        height: 38px;
+        spacing: 8px;
+        Tool {
+            text: "退出程序";
+            danger: true;
+            flat: true;
+            enabled: !root.saving;
+            icon: @image-url("../icons/lucide/power.svg");
+            clicked => { root.action(Command.quit); }
+        }
+        Hint {
+            horizontal-stretch: 1;
+            horizontal-alignment: right;
+            color: root.hour-error == "" ? Style.muted : Style.warning;
+            text: root.hour-error != "" ? root.hour-error : !root.modified ? "设置已同步"
+                : root.automatic && root.url == "" ? "未配置接收地址，定时发送将暂停" : "有未保存的更改";
+        }
+        if root.modified: Tool {
+            text: "还原更改";
+            icon: @image-url("../icons/lucide/undo-2.svg");
+            enabled: !root.saving;
+            clicked => { root.revert(); }
+        }
+        Tool {
+            height: 38px;
+            text: root.saving ? "正在保存…" : "保存设置";
+            icon: @image-url("../icons/lucide/save.svg");
+            enabled: root.modified && !root.saving && root.url-error == "" && root.hour-error == "";
+            primary: true;
+            clicked => { root.action(Command.settings); }
+        }
+    }
+}

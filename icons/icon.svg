@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>AutoDuty</title>
+  <defs>
+    <linearGradient id="teal" x1="0" y1="0" x2="0.86" y2="1">
+      <stop stop-color="#10c19b"/>
+      <stop offset="0.58" stop-color="#00816f"/>
+      <stop offset="1" stop-color="#015352"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0.25" y1="0" x2="0.65" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e4faf0"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2="0.83" y2="1">
+      <stop stop-color="#b3ffdb"/>
+      <stop offset="1" stop-color="#34d9ab"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0.24" y1="0" x2="0.74" y2="1">
+      <stop stop-color="#ffcc50"/>
+      <stop offset="1" stop-color="#ff8c19"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="25" width="232" height="218" rx="49" fill="#084643"/>
+  <rect x="12" y="23" width="232" height="213" rx="49" fill="url(#teal)"/>
+  <path fill="#fff" fill-opacity=".24" d="M12 72A49 49 0 0 1 61 23H195A49 49 0 0 1 244 72A49 45 0 0 0 195 27H61A49 45 0 0 0 12 72Z"/>
+  <circle cx="75" cy="50" r="19" fill="#013a3a" opacity=".65"/>
+  <rect x="63" y="8" width="24" height="51" rx="12" fill="url(#page)" stroke="#086258" stroke-width="2.5"/>
+  <circle cx="181" cy="50" r="19" fill="#013a3a" opacity=".65"/>
+  <rect x="169" y="8" width="24" height="51" rx="12" fill="url(#page)" stroke="#086258" stroke-width="2.5"/>
+  <path fill="#00392e" fill-opacity=".27" d="M23 100 Q23 81 42 81 H214 Q233 81 233 100 V189 Q233 229 193 229 H63 Q23 229 23 189Z"/>
+  <path fill="#069d84" d="M23 98 Q23 79 42 79 H214 Q233 79 233 98 V186 Q233 226 193 226 H63 Q23 226 23 186Z"/>
+  <path fill="url(#page)" d="M23 98 Q23 79 42 79 H214 Q233 79 233 98 V167Q233 179 222 190L202 210Q191 221 179 221H63 Q23 221 23 181Z"/>
+  <path fill="url(#mint)" d="M233 151V167Q233 179 222 190L202 210Q191 221 179 221H163 Q181 221 181 204V195 Q181 169 207 169H216Q233 169 233 151Z"/>
+  <path fill="url(#teal)" d="M48 139C53 127 78 130 108 162 C132 131 164 106 191 97C210 91 216 105 203 116C170 144 149 170 131 193C121 209 96 209 86 191 Q72 171 53 153Q45 146 48 139Z"/>
+  <path fill="#004540" opacity=".37" d="M108 162 Q96 179 91 197 Q88 194 86 191 Q72 171 53 153Q45 146 48 139C53 127 78 130 108 162Z"/>
+  <circle cx="105" cy="118" r="21" fill="url(#gold)"/>
+  <path fill="#fff" opacity=".16" d="M86 116A19 19 0 0 1 123 113 Q103 99 86 116Z"/>
+</svg>

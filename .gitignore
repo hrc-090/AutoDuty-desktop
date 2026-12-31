@@ -27,6 +27,12 @@ node_modules/
 # ===== 运行时数据（含值日人员信息，不入库）=====
 data/
 *.xlsx
+*.xls
+*.draft
+*.draft.bak
+AutoDuty.log
+/com.hrc090.autoduty/
+/HANDOFF.md
 
 # ===== 系统 / IDE =====
 .DS_Store
@@ -45,3 +51,4 @@ app.new.asar
 static-server.cjs
 frontend/dist/
 /target
+__pycache__/

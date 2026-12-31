@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>AutoDuty</title>
+  <defs>
+    <linearGradient id="teal" x1="0" y1="0" x2="0.86" y2="1">
+      <stop stop-color="#10c19b"/>
+      <stop offset="0.58" stop-color="#00816f"/>
+      <stop offset="1" stop-color="#015352"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="22" width="236" height="219" rx="48" fill="url(#teal)"/>
+  <path fill="#fff" d="M25 79H231V187Q231 224 194 224H62Q25 224 25 187Z"/>
+  <path stroke="#004d48" stroke-linecap="round" stroke-width="43" d="M80 26V47M176 26V47"/>
+  <path stroke="#fff" stroke-linecap="round" stroke-width="26" d="M80 26V47M176 26V47"/>
+  <path fill="#007b69" d="M46 140Q57 119 107 167Q149 108 190 96 Q221 89 206 117 Q168 154 132 196 Q107 224 84 191L50 156Q43 149 46 140Z"/>
+  <circle cx="103" cy="116" r="22" fill="#ff9c19"/>
+</svg>

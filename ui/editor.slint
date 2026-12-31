@@ -1,5 +1,5 @@
-import { Button, LineEdit, ComboBox, ScrollView, Palette } from "std-widgets.slint";
-import { Panel, Hint, Command } from "shared.slint";
+import { LineEdit, ComboBox, ScrollView } from "std-widgets.slint";
+import { Panel, Hint, Command, Style, Tool, Rule, Label, Glyph } from "shared.slint";
 
 export struct Column { name: string, size: int, offset: int }
 export struct Row { number: int, cells: [string] }
@@ -20,8 +20,14 @@ export global Sheet {
     in-out property <length> scroll;
     in-out property <int> count: 20;
     in property <bool> dirty;
+    in property <bool> pending;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <bool> filtered;
     in property <bool> busy;
+    in-out property <bool> focus-entry;
     in property <string> conflict;
+    in property <string> revision;
     in property <string> choice;
     in property <[string]> names;
     in-out property <int> selected: -1;
@@ -33,6 +39,34 @@ export component WorkbookPage inherits VerticalLayout {
     in property <bool> duty;
     in property <bool> active;
     private property <bool> editable: active && !Sheet.busy && Sheet.conflict == "" && Sheet.columns.length > 0;
+    // Confirmation dialogs pause the idle interval. A stale timer cannot
+    // commit newer input because the worker also checks the revision.
+    private property <string> save-revision: Sheet.revision;
+    changed save-revision => { if save-timer.running { save-timer.restart(); } }
+    save-timer := Timer {
+        running: root.editable && Sheet.pending && Sheet.choice == "";
+        interval: 1500ms;
+        triggered => { root.action(Command.autosave); }
+    }
+    private property <bool> start-typing: editable && Sheet.focus-entry;
+    changed start-typing => {
+        if root.start-typing {
+            Sheet.focus-entry = false;
+            edit.focus();
+            edit.select-all();
+        }
+    }
+    private property <int> selected-column: Sheet.c;
+    changed selected-column => {
+        if selected-column >= 0 && selected-column < Sheet.columns.length {
+            // A date selected in the calendar can be well beyond the visible columns.
+            if Sheet.columns[selected-column].offset * 1px + grid.content-x < 0px {
+                grid.content-x = -Sheet.columns[selected-column].offset * 1px;
+            } else if (Sheet.columns[selected-column].offset + Sheet.columns[selected-column].size) * 1px + grid.content-x + 46px > grid.visible-width {
+                grid.content-x = grid.visible-width - 46px - (Sheet.columns[selected-column].offset + Sheet.columns[selected-column].size) * 1px;
+            }
+        }
+    }
     callback action(Command);
     callback ask(Command, string);
     spacing: 8px;
@@ -40,32 +74,37 @@ export component WorkbookPage inherits VerticalLayout {
     HorizontalLayout {
         height: 34px;
         spacing: 6px;
-        Button { text: "保存"; primary: true; enabled: root.editable; clicked => { root.action(Command.save); } }
-        Button { text: "导入"; enabled: root.editable; clicked => {
-            root.ask(Command.load-file, "导入将替换当前表格，原草稿将归档。只读取第一张工作表的值，请先备份原文件。");
+        Tool { icon: @image-url("../icons/lucide/save.svg"); text: "保存"; primary: true; enabled: root.editable && Sheet.dirty; clicked => { root.action(Command.save); } }
+        Tool { icon: @image-url("../icons/lucide/import.svg"); text: "导入"; enabled: root.editable; clicked => {
+            root.ask(Command.load-file, root.duty ? "值日表" : "别名表");
         } }
-        Button { text: "打开文件"; enabled: !Sheet.busy; clicked => { root.action(Command.open); } }
-        Button { text: "重载"; enabled: !Sheet.busy; clicked => {
+        Tool { icon: @image-url("../icons/lucide/file-spreadsheet.svg"); text: "打开文件"; enabled: root.active && !Sheet.busy; clicked => { root.action(Command.open); } }
+        Tool { icon: @image-url("../icons/lucide/refresh-cw.svg"); tip: "重新读取 Excel"; flat: true; enabled: root.active && !Sheet.busy; clicked => {
             root.ask(Command.reload, "归档当前草稿，重新读取磁盘中的 Excel 表格？");
         } }
-        Button { text: "撤销"; enabled: root.editable; clicked => { root.action(Command.undo); } }
-        Button { text: "重做"; enabled: root.editable; clicked => { root.action(Command.redo); } }
-        Button { text: "添加行"; enabled: root.editable; clicked => { root.action(Command.add); } }
-        Button { text: "删除行"; enabled: root.editable && Sheet.total > 0; clicked => {
-            root.ask(Command.delete, "删除第 " + (Sheet.r + 1) + " 行？保存前可以撤销。");
+        Tool { icon: @image-url("../icons/lucide/history.svg"); tip: "备份与恢复"; accessible-label: "备份与恢复"; text: "备份"; flat: true; enabled: root.active && !Sheet.busy; clicked => {
+            root.ask(Command.restore, root.duty ? "值日表" : "别名表");
         } }
+        Rectangle { width: 1px; height: 20px; background: Style.line; }
+        Tool { icon: @image-url("../icons/lucide/undo-2.svg"); flat: true; tip: "撤销"; enabled: root.editable && Sheet.can-undo; clicked => { root.action(Command.undo); } }
+        Tool { icon: @image-url("../icons/lucide/redo-2.svg"); flat: true; tip: "重做"; enabled: root.editable && Sheet.can-redo; clicked => { root.action(Command.redo); } }
         Rectangle {}
+        Tool { icon: @image-url("../icons/lucide/plus.svg"); text: "添加行"; enabled: root.editable; clicked => { root.action(Command.add); } }
+        Tool { icon: @image-url("../icons/lucide/trash-2.svg"); tip: "删除当前行"; danger: true; enabled: root.editable && Sheet.total > 0; clicked => {
+            root.ask(Command.delete, "删除第 " + (Sheet.r + 1) + " 行？可在表格中撤销。");
+        } }
     }
 
     if Sheet.conflict != "": HorizontalLayout {
         height: 36px;
         spacing: 8px;
-        Hint { text: "Excel 已在外部更改。当前显示草稿，请核对两个版本。"; color: Palette.accent-background; }
-        Button { text: "读取 Excel"; enabled: !Sheet.busy; clicked => {
+        Glyph { source: @image-url("../icons/lucide/triangle-alert.svg"); colorize: Style.warning; }
+        Hint { text: "Excel 已在外部更改，当前显示草稿。"; color: Style.warning; }
+        Tool { text: "读取 Excel"; enabled: root.active && !Sheet.busy; clicked => {
             root.ask(Command.reload, "归档当前草稿并使用 Excel 中的内容？");
         } }
-        Button { text: "用草稿覆盖"; enabled: !Sheet.busy && Sheet.dirty; clicked => {
-            root.ask(Command.overwrite, "将用当前草稿替换整张工作表。Excel 中的外部改动会丢失，确定继续？");
+        Tool { text: "用草稿覆盖"; danger: true; enabled: root.active && !Sheet.busy && Sheet.dirty; clicked => {
+            root.ask(Command.overwrite, "将先备份磁盘上的 Excel，再用当前草稿替换工作簿。确定继续？");
         } }
     }
 
@@ -74,33 +113,36 @@ export component WorkbookPage inherits VerticalLayout {
         spacing: 6px;
         LineEdit {
             text <=> Sheet.query;
+            enabled: root.active && !Sheet.busy;
+            accessible-label: "查找单元格";
             placeholder-text: "关键词或 #行号";
             accepted(t) => { root.action(Command.find); }
         }
-        Button { text: "筛选"; clicked => { root.action(Command.find); } }
-        Button { text: "全部"; clicked => { Sheet.query = ""; root.action(Command.find); } }
-        if root.duty: Button { text: "分配日期"; enabled: root.editable; clicked => {
-            root.ask(Command.assign, "先保存草稿，再按所选交接日填入空日期。已有日期保持不变。");
+        Tool { icon: @image-url("../icons/lucide/search.svg"); tip: "筛选"; selected: Sheet.filtered; enabled: root.active && !Sheet.busy; clicked => { root.action(Command.find); } }
+        Tool { icon: @image-url("../icons/lucide/x.svg"); tip: "清除筛选"; flat: true; enabled: root.active && !Sheet.busy && (Sheet.filtered || Sheet.query != ""); clicked => { Sheet.query = ""; root.action(Command.find); } }
+        if root.duty: Tool { icon: @image-url("../icons/lucide/calendar-plus.svg"); text: "分配日期"; enabled: root.editable; clicked => {
+            root.ask(Command.assign, "只为有人员的空日期行排班，确认后与草稿一起保存。");
         } }
-        if root.duty: Button { text: "填充姓名"; enabled: root.editable; clicked => {
-            root.ask(Command.fill, "先保存草稿，再自动替换匹配唯一的姓名。遇到重名时请逐一选择并保存。");
+        if root.duty: Tool { icon: @image-url("../icons/lucide/contact-round.svg"); text: "填充姓名"; enabled: root.editable; clicked => {
+            root.ask(Command.fill, "将唯一匹配的姓名和当前草稿一起保存。遇到重名时，请逐一选择并保存。");
         } }
     }
 
     if Sheet.choice != "" && Sheet.conflict == "": HorizontalLayout {
         height: 36px;
         spacing: 8px;
-        Hint { text: Sheet.choice; color: Palette.accent-background; }
-        ComboBox { model: Sheet.names; current-index <=> Sheet.selected; width: 172px; }
-        Button { text: "确认姓名"; enabled: root.editable && Sheet.selected >= 0; clicked => { root.action(Command.resolve); } }
+        Hint { text: Sheet.choice; color: Style.warning; }
+        ComboBox { model: Sheet.names; current-index <=> Sheet.selected; width: 172px; enabled: root.editable; }
+        Tool { text: "确认姓名"; enabled: root.editable && Sheet.selected >= 0; clicked => { root.action(Command.resolve); } }
     }
 
     HorizontalLayout {
         height: 34px;
         spacing: 6px;
-        Hint { text: "行 " + (Sheet.r + 1) + "  列 " + (Sheet.c + 1); width: 110px; }
+        Hint { text: Sheet.total == 0 ? "未选择" : "第 " + (Sheet.r + 1) + " 行 · " + Sheet.columns[Sheet.c].name; color: Style.accent; width: 126px; }
         edit := LineEdit {
             text <=> Sheet.cell;
+            accessible-label: "编辑单元格";
             enabled: root.editable && Sheet.total > 0;
             placeholder-text: "选择单元格后编辑";
             edited(t) => { root.action(Command.edit); }
@@ -119,22 +161,24 @@ export component WorkbookPage inherits VerticalLayout {
                 return reject;
             }
         }
-        Hint { text: "复制行:列"; width: 66px; }
-        LineEdit { text <=> Sheet.extent; width: 62px; }
-        Button { text: "复制"; enabled: Sheet.total > 0; clicked => { root.action(Command.copy); } }
-        Button { text: "粘贴"; enabled: root.editable; clicked => { root.action(Command.paste); } }
+        Hint { text: "范围（行:列）"; width: 82px; }
+        LineEdit { text <=> Sheet.extent; width: 62px; accessible-label: "复制范围"; enabled: root.active && !Sheet.busy; }
+        Tool { icon: @image-url("../icons/lucide/copy.svg"); tip: "复制"; enabled: root.active && !Sheet.busy && Sheet.total > 0; clicked => { root.action(Command.copy); } }
+        Tool { icon: @image-url("../icons/lucide/clipboard-paste.svg"); tip: "粘贴"; enabled: root.editable && (!Sheet.filtered || Sheet.total > 0); clicked => { root.action(Command.paste); } }
     }
 
     Panel {
         clip: true;
+        Rectangle { height: 36px; y: 0px; background: Style.soft; }
+        Hint { text: "#"; width: 46px; height: 36px; x: 0px; y: 0px; horizontal-alignment: center; }
         Rectangle {
             x: 46px; y: 0px; height: 36px; width: parent.width - 46px;
             clip: true;
             for col[j] in Sheet.columns: Rectangle {
                 x: grid.content-x + col.offset * 1px;
                 width: col.size * 1px;
-                Text { x: 8px; width: parent.width - 15px; text: col.name; font-weight: 600; overflow: elide; }
-                Rectangle { x: parent.width - 1px; width: 1px; background: Palette.alternate-background; }
+                Label { color: Sheet.c == j ? Style.accent : Style.ink; x: 8px; width: parent.width - 15px; text: col.name; font-weight: 600; overflow: elide; }
+                Rectangle { x: parent.width - 1px; width: 1px; background: Style.line; }
                 TouchArea {
                     x: parent.width - 7px;
                     width: 10px;
@@ -159,37 +203,64 @@ export component WorkbookPage inherits VerticalLayout {
                 y: (Sheet.base + i) * 34px;
                 height: 34px;
                 width: grid.content-width;
-                background: mod(i + Sheet.base, 2) == 0 ? Palette.background : Palette.alternate-background;
+                background: Sheet.r == row.number ? Style.selected : Style.surface;
+                Rule { y: parent.height - 1px; }
                 for col[j] in Sheet.columns: Rectangle {
                     x: 46px + col.offset * 1px;
                     width: col.size * 1px;
-                    background: Sheet.r == row.number && Sheet.c == j ? Palette.accent-background.transparentize(0.80) : transparent;
-                    Text { x: 8px; width: parent.width - 12px; text: row.cells[j]; overflow: elide; }
-                    TouchArea {
-                        enabled: root.active && !Sheet.busy;
-                        clicked => {
-                            Sheet.r = row.number;
-                            Sheet.c = j;
-                            Sheet.cell = row.cells[j];
+                    border-width: Sheet.r == row.number && Sheet.c == j ? 2px : 0px;
+                    border-color: Style.accent;
+                    accessible-role: button;
+                    accessible-label: "第 " + (row.number + 1) + " 行 · " + col.name;
+                    accessible-description: row.cells[j];
+                    accessible-enabled: root.active && !Sheet.busy;
+                    accessible-action-default => {
+                        if root.active && !Sheet.busy { self.select-cell(); }
+                    }
+                    function select-cell() {
+                        Sheet.r = row.number;
+                        Sheet.c = j;
+                        Sheet.cell = row.cells[j];
+                        if root.editable {
                             edit.focus();
                             edit.select-all();
                         }
+                    }
+                    Rectangle { x: parent.width - 1px; width: 1px; background: Style.line; visible: Sheet.r != row.number || Sheet.c != j; }
+                    Label { x: 8px; width: parent.width - 12px; text: row.cells[j]; overflow: elide; }
+                    TouchArea {
+                        enabled: root.active && !Sheet.busy;
+                        clicked => { parent.select-cell(); }
                     }
                 }
                 Rectangle {
                     x: -grid.content-x;
                     width: 46px;
-                    background: Palette.background;
-                    Hint { text: row.number + 1; horizontal-alignment: center; }
+                    background: Sheet.r == row.number ? Style.selected : Style.soft;
+                    Hint { color: Sheet.r == row.number ? Style.accent : Style.muted; text: row.number + 1; horizontal-alignment: center; }
                 }
             }
         }
+        if !Sheet.busy && Sheet.total == 0: Hint {
+            text: Sheet.filtered ? "没有匹配的行" : "暂无数据";
+            horizontal-alignment: center;
+        }
     }
 
-    Hint {
-        height: 20px;
-        text: Sheet.total + " 行   ·   " + (Sheet.busy ? "处理中" : Sheet.dirty ? "草稿未保存到 Excel" : "已同步")
-            + (root.duty ? "   ·   日期示例  2026-06-01~2026-06-02" : "   ·   别名可留空，支持拼音全拼和简拼")
-            + "   ·   Ctrl + S 保存";
+    HorizontalLayout {
+        height: 22px;
+        spacing: 8px;
+        Hint { text: (Sheet.filtered ? "筛选结果  " : "") + Sheet.total + " 行   ·   " + Sheet.columns.length + " 列"; }
+        Hint {
+            text: "仅保存首张表的值，更改前自动备份原文件";
+            horizontal-alignment: center;
+            width: self.preferred-width;
+            font-size: 12px;
+        }
+        Hint {
+            text: Sheet.busy ? "处理中…" : Sheet.conflict != "" ? "版本冲突" : Sheet.pending && Sheet.choice == "" ? "等待自动保存" : Sheet.dirty ? "草稿未保存到 Excel" : Sheet.columns.length > 0 ? "已同步" : "";
+            color: Sheet.dirty ? Style.warning : Style.muted;
+            horizontal-alignment: right;
+        }
     }
 }

@@ -23,6 +23,8 @@ pub fn watch(st: &State, dir: &std::path::Path) -> Result<notify::RecommendedWat
                 w.set_ready(false);
                 if w.get_page() == 0 {
                     w.invoke_action(Command::Preview)
+                } else if w.get_page() == crate::calendar::PAGE {
+                    w.invoke_action(Command::Calendar)
                 } else if [1, 2].contains(&w.get_page()) {
                     w.invoke_action(Command::External)
                 }
@@ -59,8 +61,12 @@ pub fn background(s: Arc<Service>, w: Ui) -> mpsc::Sender<()> {
             }
             if now.date() != previous.date() || now.hour() != previous.hour() {
                 ui(&w, |w| {
-                    if w.window().is_visible() && w.get_page() == 0 {
-                        w.invoke_action(Command::Preview)
+                    if w.window().is_visible() {
+                        match w.get_page() {
+                            0 => w.invoke_action(Command::Preview),
+                            crate::calendar::PAGE => w.invoke_action(Command::Calendar),
+                            _ => {}
+                        }
                     }
                 });
             }

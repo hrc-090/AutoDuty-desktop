@@ -2,7 +2,7 @@ Unicode true
 !include MUI2.nsh
 !include x64.nsh
 !ifndef VERSION
- !define VERSION "2.1.0-beta.2"
+ !define VERSION "2.1.0-beta.4"
 !endif
 Name "AutoDuty 原生测试版"
 OutFile "..\release\AutoDuty-Setup-x64.exe"

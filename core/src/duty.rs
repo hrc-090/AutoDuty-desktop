@@ -1,15 +1,46 @@
 //! Scheduling and message rendering are independent of disk, IPC and the system clock.
-use crate::{Result, Span};
+use crate::{Kind, Result, Span, excel};
 use chrono::{Datelike, NaiveDate};
 use pinyin::ToPinyin;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::LazyLock};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Table {
     pub headers: Vec<String>,
     pub rows: Vec<Vec<String>>,
+}
+
+/// A dry run includes the exact normalized workbook to save. The displayed
+/// dates are inclusive calendar days, not the exclusive left Excel boundary.
+#[derive(Debug)]
+pub struct AssignmentPlan {
+    pub table: Table,
+    pub previous: Option<NaiveDate>,
+    pub assignments: Vec<Assignment>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Assignment {
+    pub row: usize,
+    pub period: Span,
+}
+
+impl AssignmentPlan {
+    /// Keep the plan's person summary consistent with notification task columns.
+    pub fn people(&self, assignment: &Assignment) -> String {
+        let Some(row) = self.table.rows.get(assignment.row) else {
+            return String::new();
+        };
+        self.table
+            .headers
+            .iter()
+            .zip(row)
+            .filter(|(h, v)| task(h) && !v.is_empty())
+            .map(|(_, value)| value.as_str())
+            .collect::<Vec<_>>()
+            .join("、")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -59,6 +90,10 @@ pub struct Preview {
 }
 
 impl Preview {
+    pub fn is_unassigned(&self) -> bool {
+        self.message.as_deref() == Some(UNASSIGNED)
+    }
+
     pub(crate) fn unavailable(target: NaiveDate, reason: impl Into<String>) -> Self {
         Self {
             target_date: target.to_string(),
@@ -69,6 +104,31 @@ impl Preview {
     }
 }
 
+const UNASSIGNED: &str = "当天没有值日安排";
+
+#[derive(Clone, Copy)]
+pub(crate) enum Slot {
+    Empty,
+    Row(usize),
+    Overlap(usize, usize),
+}
+
+impl Slot {
+    pub(crate) fn row(self) -> Result<usize> {
+        match self {
+            Self::Row(i) => Ok(i),
+            Self::Empty => Err(UNASSIGNED.into()),
+            Self::Overlap(a, b) => Err(format!(
+                "值日日期重叠，请检查 Excel 第 {}、{} 行",
+                a + 2,
+                b + 2
+            )),
+        }
+    }
+}
+
+pub(crate) type Month = [Slot; 31];
+
 pub(crate) fn date_index(headers: &[String]) -> Option<usize> {
     headers
         .iter()
@@ -77,7 +137,7 @@ pub(crate) fn date_index(headers: &[String]) -> Option<usize> {
         .or_else(|| headers.iter().position(|h| h.contains("时间")))
 }
 
-fn task(header: &str) -> bool {
+pub(crate) fn task(header: &str) -> bool {
     !matches!(header, "" | "星期" | "组次" | "注" | "备注")
         && !header.contains("日期")
         && !header.contains("时间")
@@ -117,8 +177,14 @@ impl Aliases {
     }
 
     // Only normalize separators when a replacement is actually made.
-    fn resolve(&self, headers: &[String], row: &mut [String], line: usize) -> Vec<Ambiguity> {
+    fn resolve(
+        &self,
+        headers: &[String],
+        row: &mut [String],
+        line: usize,
+    ) -> (Vec<Ambiguity>, bool) {
         let mut choices = Vec::new();
+        let mut replaced = false;
         for (col, (h, value)) in headers.iter().zip(row).enumerate() {
             if !task(h) || value.is_empty() {
                 continue;
@@ -133,6 +199,7 @@ impl Aliases {
                     if let [name] = names.as_slice() {
                         replacement = name;
                         changed = true;
+                        replaced = true;
                     } else {
                         let choice = Ambiguity {
                             line,
@@ -151,91 +218,44 @@ impl Aliases {
                 *value = resolved.join("、");
             }
         }
-        choices
+        (choices, replaced)
     }
-}
-
-fn render(headers: &[String], row: &[String], template: &str) -> Result<String> {
-    let tasks: Vec<_> = headers
-        .iter()
-        .zip(row)
-        .filter(|(h, v)| task(h) && !v.trim().is_empty())
-        .collect();
-    if tasks.is_empty() {
-        return Err("没有值日人员，请检查表格".into());
-    }
-    if template.trim().is_empty() {
-        return Ok(tasks
-            .iter()
-            .map(|(h, v)| format!("{h}：{v}"))
-            .collect::<Vec<_>>()
-            .join("、"));
-    }
-
-    static SLOT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([^{}]*)\}").unwrap());
-    let mut result = String::new();
-    let mut end = 0;
-    let mut filled = false;
-    for m in SLOT.captures_iter(template) {
-        let slot = m.get(0).unwrap();
-        let literal = &template[end..slot.start()];
-        if literal.contains(['{', '}']) {
-            return Err("请检查模板中的花括号".into());
-        }
-        result.push_str(literal);
-        end = slot.end();
-        let key = m[1].trim();
-        if key == "值日生" {
-            result.push_str(
-                &tasks
-                    .iter()
-                    .map(|(_, v)| v.as_str())
-                    .collect::<Vec<_>>()
-                    .join("、"),
-            );
-            filled = true;
-        } else {
-            let mut matches = headers
-                .iter()
-                .enumerate()
-                .filter(|(_, h)| h.as_str() == key);
-            let idx = matches.next().map(|(i, _)| i).or_else(|| match key {
-                "日期" | "时间" => date_index(headers),
-                _ => None,
-            });
-            let Some(idx) = idx.filter(|_| !key.is_empty()) else {
-                return Err(format!("模板中的 {{{key}}} 找不到对应表头"));
-            };
-            if matches.next().is_some() {
-                return Err(format!("表头 {key} 重复，请先修改表头"));
-            }
-            let value = &row[idx];
-            if task(&headers[idx]) && value.is_empty() {
-                return Err(format!("模板引用的 {key} 没有值日人员"));
-            }
-            result.push_str(value);
-            filled |= !value.is_empty();
-        }
-    }
-    let tail = &template[end..];
-    if tail.contains(['{', '}']) {
-        return Err("请检查模板中的花括号".into());
-    }
-    result.push_str(tail);
-    if (end != 0 && !filled) || result.trim().is_empty() {
-        return Err("发送内容为空，请检查人员和模板".into());
-    }
-    Ok(result)
 }
 
 impl Table {
+    /// Keep user-defined header names intact for existing notification templates.
+    pub fn date_first(&mut self) -> Result<()> {
+        let index = self.date_index();
+        if index == Some(0) {
+            return Ok(());
+        }
+        if index.is_none() && self.headers.len() >= 16_384 {
+            return Err("工作表已达列数上限，无法添加值日日期列".into());
+        }
+        if self.rows.iter().any(|r| r.len() != self.headers.len()) {
+            return Err("行列数与表头不一致".into());
+        }
+        if let Some(i) = index {
+            self.headers[..=i].rotate_right(1);
+            for row in &mut self.rows {
+                row[..=i].rotate_right(1);
+            }
+        } else {
+            self.headers.insert(0, "值日日期".into());
+            for row in &mut self.rows {
+                row.insert(0, String::new());
+            }
+        }
+        Ok(())
+    }
+
     pub fn date_index(&self) -> Option<usize> {
         date_index(&self.headers)
     }
 
-    pub(crate) fn validate_dates(&self, reference: NaiveDate) -> Result<()> {
+    pub(crate) fn validate_dates(&self, reference: NaiveDate) -> Result<Option<NaiveDate>> {
         let Some(index) = self.date_index() else {
-            return Ok(());
+            return Ok(None);
         };
         let mut periods = Vec::new();
         for (i, row) in self.rows.iter().enumerate() {
@@ -243,40 +263,73 @@ impl Table {
                 continue;
             }
             let span = Span::parse(&row[index], reference)
-                .ok_or_else(|| format!("第 {} 行日期无效，请检查日期和起止顺序", i + 2))?;
+                .ok_or_else(|| format!("Excel 第 {} 行日期无效，请检查日期和起止顺序", i + 2))?;
             periods.push((span, i + 2));
         }
         periods.sort_by_key(|(span, _)| span.first);
         for pair in periods.windows(2) {
             if pair[1].0.first <= pair[0].0.last {
-                return Err(format!("第 {}、{} 行值日日期重叠", pair[0].1, pair[1].1));
-            }
-        }
-        Ok(())
-    }
-
-    /// Resolve a date independently of the template and aliases. Results are valid
-    /// only for this exact table, including the case of a missing/conflicting row.
-    pub(crate) fn assignment(&self, target: NaiveDate) -> Result<usize> {
-        let index = self.date_index().ok_or("未找到值日日期列")?;
-        let mut found = None;
-        for (i, row) in self.rows.iter().enumerate() {
-            if row[index].is_empty() {
-                continue;
-            }
-            let span = Span::parse(&row[index], target)
-                .ok_or_else(|| format!("第 {} 行日期无效，请检查表格", i + 2))?;
-            if span.contains(target)
-                && let Some(previous) = found.replace(i)
-            {
                 return Err(format!(
-                    "值日日期重叠，请检查第 {}、{} 行",
-                    previous + 2,
-                    i + 2
+                    "Excel 第 {}、{} 行值日日期重叠",
+                    pair[0].1, pair[1].1
                 ));
             }
         }
-        found.ok_or("当天没有值日安排".into())
+        Ok(periods.last().map(|(span, _)| span.last))
+    }
+
+    /// Locate the matching zero-based data row in the editor's current table.
+    /// Unsaved insertions and removals can change row numbers since the preview.
+    pub fn assignment_row(&self, day: NaiveDate) -> Result<usize> {
+        self.find_assignment(day)?.ok_or_else(|| UNASSIGNED.into())
+    }
+
+    /// Only a genuinely free day may be added from the calendar. An unreadable
+    /// date, missing column or overlap must not be mistaken for a free day.
+    pub fn find_assignment(&self, day: NaiveDate) -> Result<Option<usize>> {
+        match self.month(day.with_day(1).unwrap())?[day.day0() as usize] {
+            Slot::Empty => Ok(None),
+            slot => slot.row().map(Some),
+        }
+    }
+
+    pub fn first_task_index(&self) -> Option<usize> {
+        self.headers.iter().position(|header| task(header))
+    }
+
+    /// The reference year and month disambiguate yearless Excel dates. Parse
+    /// each row only once for the entire month, including adjacent handovers.
+    pub(crate) fn month(&self, first: NaiveDate) -> Result<Month> {
+        debug_assert_eq!(first.day(), 1);
+        let index = self.date_index().ok_or("未找到值日日期列")?;
+        let mut days = [Slot::Empty; 31];
+        let last = first
+            .checked_add_months(chrono::Months::new(1))
+            .and_then(|d| d.pred_opt())
+            .unwrap_or(NaiveDate::MAX);
+        for (i, row) in self.rows.iter().enumerate() {
+            let value = row
+                .get(index)
+                .ok_or_else(|| format!("Excel 第 {} 行缺少日期列", i + 2))?;
+            if value.trim().is_empty() {
+                continue;
+            }
+            let span = Span::parse(value, first)
+                .ok_or_else(|| format!("Excel 第 {} 行日期无效，请检查表格", i + 2))?;
+            if span.last < first || span.first > last {
+                continue;
+            }
+            let start = span.first.max(first).day0() as usize;
+            let end = span.last.min(last).day0() as usize;
+            for day in &mut days[start..=end] {
+                *day = match *day {
+                    Slot::Empty => Slot::Row(i),
+                    Slot::Row(previous) => Slot::Overlap(previous, i),
+                    conflict => conflict,
+                };
+            }
+        }
+        Ok(days)
     }
 
     pub(crate) fn preview_row(
@@ -289,17 +342,17 @@ impl Table {
         let line = i + 2;
         let row = &self.rows[i];
         let mut resolved = row.clone();
-        let choices = aliases.resolve(&self.headers, &mut resolved, line);
+        let (choices, _) = aliases.resolve(&self.headers, &mut resolved, line);
         if !choices.is_empty() {
             return Preview {
                 ambiguities: choices,
                 ..Preview::unavailable(
                     target,
-                    format!("第 {line} 行存在重名，请在值日表中填入全名"),
+                    format!("Excel 第 {line} 行存在重名，请在值日表中填入全名"),
                 )
             };
         }
-        match render(&self.headers, &resolved, template) {
+        match crate::template::render(&self.headers, &resolved, target, template) {
             Ok(text) => Preview {
                 target_date: target.to_string(),
                 duty_text: Some(text),
@@ -310,36 +363,65 @@ impl Table {
         }
     }
 
-    pub(crate) fn fill(&mut self, aliases: &Aliases) -> Vec<Ambiguity> {
-        self.rows
-            .iter_mut()
-            .enumerate()
-            .flat_map(|(i, row)| aliases.resolve(&self.headers, row, i + 2))
-            .collect()
+    pub(crate) fn fill(&mut self, aliases: &Aliases) -> (Vec<Ambiguity>, bool) {
+        let mut choices = Vec::new();
+        let mut changed = false;
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            let (items, replaced) = aliases.resolve(&self.headers, row, i + 2);
+            choices.extend(items);
+            changed |= replaced;
+        }
+        (choices, changed)
+    }
+
+    /// Leave existing dates alone. Blank input continues immediately after the
+    /// last duty day or starts on the dashboard's automatic date for a new sheet.
+    pub fn plan_assignment(
+        &self,
+        weekdays: &[u8],
+        today: NaiveDate,
+        automatic: NaiveDate,
+        first: Option<NaiveDate>,
+    ) -> Result<AssignmentPlan> {
+        let mut table = excel::normalize(Kind::Duty, self.clone())?;
+        let previous = table.validate_dates(today)?;
+        let start = match (first, previous) {
+            (Some(start), Some(last)) if start <= last => {
+                return Err(format!("已有安排截至 {last}，请从之后的日期开始"));
+            }
+            (Some(start), _) => start,
+            (None, Some(last)) => last.succ_opt().ok_or("日期超出可排范围")?,
+            (None, None) => automatic,
+        };
+        let boundary = start
+            .pred_opt()
+            .filter(|d| d.year() >= 1000)
+            .ok_or("日期超出可排范围")?;
+        let assignments = table.assign_after(weekdays, Some(boundary), today)?;
+        if assignments.is_empty() {
+            return Err("没有待分配日期的值日组，请先填写人员并留空日期".into());
+        }
+        Ok(AssignmentPlan {
+            table,
+            previous,
+            assignments,
+        })
     }
 
     pub(crate) fn assign(&mut self, weekdays: &[u8], today: NaiveDate) -> Result<usize> {
-        let index = self.date_index().ok_or("未找到日期列")?;
-        self.validate_dates(today)?;
+        let last = self.validate_dates(today)?;
+        Ok(self.assign_after(weekdays, last, today)?.len())
+    }
+
+    fn assign_after(
+        &mut self,
+        weekdays: &[u8],
+        last: Option<NaiveDate>,
+        today: NaiveDate,
+    ) -> Result<Vec<Assignment>> {
+        let index = self.date_index().ok_or("未找到值日日期列")?;
         if weekdays.is_empty() || weekdays.iter().any(|n| !(1..=7).contains(n)) {
             return Err("请至少选择一个有效的交接日".into());
-        }
-        let mut last: Option<NaiveDate> = None;
-        let mut targets = Vec::new();
-        for (i, row) in self.rows.iter().enumerate() {
-            if let Some(span) = Span::parse(&row[index], today) {
-                last = last.max(Some(span.last));
-            } else if self
-                .headers
-                .iter()
-                .zip(row)
-                .any(|(h, v)| task(h) && !v.trim().is_empty())
-            {
-                targets.push(i);
-            }
-        }
-        if targets.is_empty() {
-            return Ok(0);
         }
         let next = |mut date: NaiveDate| -> Result<NaiveDate> {
             // At least one weekday has been validated, so this loop visits at most seven days.
@@ -357,11 +439,53 @@ impl Table {
             Some(day) => day,
             None => next(today)?,
         };
-        for &i in &targets {
+        let mut assignments = Vec::new();
+        let mut had_dates = false;
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            if !row[index].is_empty() {
+                had_dates = true;
+                continue;
+            }
+            if !self
+                .headers
+                .iter()
+                .zip(row.iter())
+                .any(|(h, v)| task(h) && !v.trim().is_empty())
+            {
+                continue;
+            }
             let until = next(boundary)?;
-            self.rows[i][index] = format!("{boundary}~{until}");
+            row[index] = format!("{boundary}~{until}");
+            assignments.push(Assignment {
+                row: i,
+                period: Span {
+                    first: boundary.succ_opt().ok_or("日期超出可排范围")?,
+                    last: until,
+                },
+            });
             boundary = until;
         }
-        Ok(targets.len())
+        // A yearless Excel date repeats in the year being viewed. For example,
+        // a previous "1.1" still occupies New Year's Day in next year's plan.
+        // Check both ends as the calendar would. If a full year lies between
+        // them, every recurring date also occurs in that year. Checking one
+        // such year suffices even for schedules spanning many decades.
+        if had_dates && let Some(first) = assignments.first() {
+            let start = first.period.first;
+            let check = |reference| {
+                self.validate_dates(reference)
+                    .map_err(|e| format!("{e}。跨年排班请在原日期中写明年份"))
+            };
+            check(start)?;
+            if start.with_day(1) != boundary.with_day(1) {
+                check(boundary)?;
+            }
+            if boundary.year() > start.year() + 1 {
+                let middle =
+                    NaiveDate::from_ymd_opt(start.year() + 1, 1, 1).ok_or("日期超出可排范围")?;
+                check(middle)?;
+            }
+        }
+        Ok(assignments)
     }
 }

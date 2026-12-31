@@ -1,0 +1,187 @@
+import { Style, Panel, Label, Heading, Hint, Tool, Badge, Command } from "shared.slint";
+
+export enum DayState { empty, assigned, attention }
+export struct DayCell {
+    date: string, label: string, summary: string, lines: string, detail: string,
+    state: DayState, today: bool,
+}
+
+export global MonthView {
+    in-out property <int> token;
+    in property <[DayCell]> days;
+    in property <string> title;
+    in property <string> revision;
+    in property <bool> exporting;
+    in property <int> offset;
+    in property <int> scheduled;
+    in property <int> issues;
+    in property <bool> loading;
+    in property <bool> reload;
+    in property <bool> earlier;
+    in property <bool> later;
+    in property <bool> draft;
+    in-out property <int> selected;
+}
+
+component DateTile inherits Rectangle {
+    in property <DayCell> day;
+    in property <int> number;
+    in property <bool> selected;
+    in property <bool> weekend;
+    callback choose;
+    accessible-role: button;
+    accessible-label: "查看 " + day.date;
+    accessible-enabled: true;
+    accessible-description: day.detail;
+    accessible-checked: selected;
+    accessible-action-default => { choose(); }
+    forward-focus: focus;
+    border-radius: 7px;
+    border-width: selected || focus.has-focus ? 2px : 1px;
+    border-color: selected || focus.has-focus ? Style.accent : touch.has-hover ? Style.muted : Style.line;
+    background: day.state == DayState.attention ? Style.caution
+        : selected || touch.has-hover ? Style.selected : weekend ? Style.soft : Style.surface;
+    clip: true;
+    VerticalLayout {
+        padding-left: 9px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 5px;
+        spacing: 1px;
+        HorizontalLayout {
+            height: 20px;
+            spacing: 4px;
+            Label { text: root.number; font-size: 15px; font-weight: 600; horizontal-stretch: 1; color: root.selected ? Style.accent : Style.ink; }
+            if root.day.today: Hint { text: "今天"; font-size: 12px; color: Style.accent; width: 26px; }
+            if root.day.state != DayState.empty: Rectangle {
+                width: 7px;
+                Rectangle {
+                    height: 7px;
+                    border-radius: 4px;
+                    background: root.day.state == DayState.assigned ? Style.success : Style.warning;
+                }
+            }
+        }
+        if root.day.state != DayState.empty || root.selected || root.day.today: Hint {
+            text: root.height > 68px && root.day.lines != "" ? root.day.lines : root.day.summary;
+            color: root.day.state == DayState.empty ? Style.muted : root.day.state == DayState.assigned ? Style.accent : Style.warning;
+            min-height: 0px;
+            font-size: 12px;
+            vertical-alignment: top;
+            wrap: no-wrap;
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.choose(); } }
+    focus := FocusScope {
+        width: 0px;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space { root.choose(); return accept; }
+            return reject;
+        }
+    }
+}
+
+export component CalendarPage inherits VerticalLayout {
+    in property <bool> compact;
+    callback action(Command);
+    callback preview(string);
+    callback edit(string, bool);
+    private property <DayCell> current: MonthView.days[MonthView.selected];
+    private property <bool> available: !MonthView.loading && MonthView.days.length > 0;
+    private property <bool> busy: MonthView.loading || MonthView.exporting;
+    spacing: 10px;
+    HorizontalLayout {
+        height: 35px;
+        spacing: 5px;
+        Tool { text: "上月"; enabled: !root.busy && MonthView.earlier; clicked => { root.action(Command.earlier); } }
+        Heading { width: 105px; text: MonthView.title; horizontal-alignment: center; }
+        Tool { text: "下月"; enabled: !root.busy && MonthView.later; clicked => { root.action(Command.later); } }
+        Tool { text: "今天"; selected: true; enabled: !root.busy; clicked => { root.action(Command.today); } }
+        Rectangle { horizontal-stretch: 1; }
+        if root.available: HorizontalLayout {
+            padding-top: 5px;
+            spacing: 7px;
+            Badge { text: "已排 " + MonthView.scheduled + " 天"; foreground: Style.success; fill: Style.selected; }
+            Badge { text: "未排 " + (MonthView.days.length - MonthView.scheduled - MonthView.issues) + " 天"; }
+            if MonthView.issues > 0: Badge { text: "待核对 " + MonthView.issues + " 天"; foreground: Style.warning; fill: Style.caution; }
+        }
+        Tool { tip: "刷新日历"; flat: true; icon: @image-url("../icons/lucide/refresh-cw.svg"); enabled: !root.busy; clicked => { root.action(Command.calendar); } }
+        Tool {
+            text: MonthView.exporting ? "导出中…" : "导出月表";
+            tip: "将已保存的日历和每日分工另存为 Excel";
+            enabled: root.available && !MonthView.exporting;
+            clicked => { root.action(Command.export-month); }
+        }
+    }
+    HorizontalLayout {
+        height: 20px;
+        spacing: 5px;
+        for weekday[j] in ["一", "二", "三", "四", "五", "六", "日"]: Hint {
+            horizontal-alignment: center;
+            text: "周" + weekday;
+            color: j > 4 ? Style.accent : Style.muted;
+        }
+    }
+    grid := Rectangle {
+        vertical-stretch: 1;
+        property <int> weeks: max(1, ceil((MonthView.offset + MonthView.days.length) / 7));
+        property <length> column-size: (self.width + 5px) / 7;
+        property <length> row-size: (self.height + 5px) / self.weeks;
+        for cell[i] in MonthView.days: DateTile {
+            visible: root.available;
+            property <int> position-in-month: i + MonthView.offset;
+            x: mod(self.position-in-month, 7) * grid.column-size;
+            y: floor(self.position-in-month / 7) * grid.row-size;
+            width: grid.column-size - 5px;
+            height: grid.row-size - 5px;
+            number: i + 1;
+            day: cell;
+            weekend: mod(self.position-in-month, 7) >= 5;
+            selected: i == MonthView.selected;
+            choose => { if root.available && !root.busy { MonthView.selected = i; } }
+        }
+        if !root.available: Hint { text: "正在读取排班…"; horizontal-alignment: center; }
+    }
+    Panel {
+        height: root.compact ? 70px : 84px;
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 12px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 4px;
+                HorizontalLayout {
+                    height: 22px;
+                    spacing: 10px;
+                    Label { text: root.available ? root.current.label : ""; width: 155px; font-weight: 600; }
+                    if MonthView.draft: Hint { text: "有草稿，日历仅显示已保存内容"; color: Style.warning; }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Label {
+                    text: root.available ? root.current.detail : "";
+                    color: root.current.state == DayState.attention ? Style.warning : Style.ink;
+                    height: 22px;
+                }
+            }
+            HorizontalLayout {
+                padding-top: root.compact ? 18px : 25px;
+                spacing: 10px;
+                Tool {
+                    text: root.current.state == DayState.empty ? "添加排班" : "编辑排班";
+                    tip: root.current.state == DayState.empty ? "预填日期，填写人员后再保存" : "定位到值日表中的对应行";
+                    enabled: root.available && !root.busy;
+                    clicked => { root.edit(root.current.date, root.current.state == DayState.empty); }
+                }
+                Tool {
+                    text: "预览当天消息";
+                    icon: @image-url("../icons/lucide/arrow-right.svg");
+                    primary: true;
+                    enabled: root.available && !root.busy;
+                    clicked => { root.preview(root.current.date); }
+                }
+            }
+        }
+    }
+}

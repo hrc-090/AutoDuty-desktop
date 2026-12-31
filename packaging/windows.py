@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tomllib
@@ -12,6 +13,25 @@ import zipfile
 
 def run(*args):
     subprocess.run(args, check=True)
+
+
+def verify_portable(portable, exe, notice):
+    files = [exe, notice]
+    with zipfile.ZipFile(portable) as archive:
+        if (sorted(archive.namelist()) != sorted(file.name for file in files)
+                or archive.testzip()
+                or any(archive.read(file.name) != file.read_bytes() for file in files)):
+            sys.exit("Portable archive verification failed")
+    data = exe.read_bytes()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if (data[:2] != b"MZ" or data[pe:pe + 4] != b"PE\0\0"
+            or struct.unpack_from("<H", data, pe + 4)[0] != 0x8664
+            or struct.unpack_from("<H", data, pe + 24)[0] != 0x20B
+            or struct.unpack_from("<H", data, pe + 24 + 68)[0] != 2):
+        sys.exit("Expected an x86-64 Windows GUI executable")
+    text = notice.read_text(encoding="utf-8")
+    if not all(name in text for name in ("SIL OPEN FONT LICENSE", "Lucide", "Slint")):
+        sys.exit("Missing required attribution in NOTICE.txt")
 
 
 def main():
@@ -38,9 +58,7 @@ def main():
     with zipfile.ZipFile(portable, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for file in [exe, notice]:
             archive.write(file, file.name)
-    with zipfile.ZipFile(portable) as archive:
-        if archive.testzip() or archive.read(exe.name) != exe.read_bytes():
-            sys.exit("Portable archive verification failed")
+    verify_portable(portable, exe, notice)
     with (out / "SHA256SUMS.txt").open("w", encoding="ascii", newline="\n") as checksums:
         for file in [installer, portable, exe, notice]:
             digest = hashlib.sha256(file.read_bytes()).hexdigest()

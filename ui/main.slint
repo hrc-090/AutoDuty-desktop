@@ -1,291 +1,412 @@
-import { Button, LineEdit, TextEdit, ComboBox, CheckBox, ListView, Palette, AboutSlint } from "std-widgets.slint";
-import { Panel, Hint, Heading, Command } from "shared.slint";
+import { Palette } from "std-widgets.slint";
+import { Label, Hint, Tool, Glyph, Style, Command, HoverTip, Badge, Rule } from "shared.slint";
 import { WorkbookPage, Sheet, Row, Column } from "editor.slint";
-export { Command, Sheet, Row, Column }
+import { Dashboard, DaySummary } from "dashboard.slint";
+import { SettingsPage } from "settings.slint";
+import { HistoryPage, HistoryRow } from "history.slint";
+import { Confirmation } from "confirmation.slint";
+import { Review, ReviewItem } from "review.slint";
+import { CalendarPage, MonthView, DayState, DayCell } from "calendar.slint";
+export { MonthView, DayState, DayCell }
+export { Command, Sheet, Row, Column, DaySummary, HistoryRow, Review, ReviewItem }
+
+struct Preferences {
+    auto-save: bool,
+    url-enabled: bool,
+    desktop-notify: bool,
+    close-to-tray: bool,
+    hour: string, automatic: bool, startup: bool, hidden: bool,
+    protocol: bool, updates: bool, theme: int,
+}
 
 export component MainWindow inherits Window {
     title: "AutoDuty";
     icon: @image-url("../icons/icon.png");
-    preferred-width: 1020px;
-    preferred-height: 700px;
+    preferred-width: 1120px;
+    preferred-height: 730px;
     min-width: 850px;
     min-height: 580px;
-    background: Palette.alternate-background;
+    background: Style.canvas;
     default-font-size: 14px;
 
     in property <string> version;
     in property <bool> windows-host;
     in-out property <int> page;
-    in property <string> today;
-    in property <string> tomorrow;
+    in property <DaySummary> today;
+    in property <DaySummary> tomorrow;
+    in property <bool> configured;
     in property <string> schedule;
     in property <string> latest;
     in-out property <string> date;
+    out property <string> edit-date;
+    out property <bool> add-day;
     in-out property <string> template;
     in property <string> saved-template;
+    in property <bool> template-saving;
+    in property <string> template-error;
+    in property <string> template-hint;
     in property <string> preview;
+    in property <bool> unassigned;
     in property <string> target;
     in-out property <bool> ready;
+    in-out property <bool> loading;
     in property <bool> sending;
+    in property <string> recipient;
+    in property <string> saved-url;
+    in-out property <bool> settings-saving;
     in property <bool> has-draft;
     in-out property <string> message;
     in-out property <string> url;
     in-out property <string> hour;
+    in-out property <bool> auto-save;
+    in-out property <bool> url-enabled;
+    in-out property <bool> desktop-notify;
+    in-out property <bool> close-to-tray;
     in-out property <bool> automatic;
     in-out property <bool> startup;
     in-out property <bool> hidden;
     in-out property <bool> protocol;
     in-out property <bool> updates;
     in-out property <int> theme;
-    in property <[string]> history;
+    private property <Preferences> saved-settings;
+    out property <bool> minimize-on-close: saved-settings.close-to-tray;
+    private property <Preferences> current-settings: {
+        auto-save: auto-save,
+        url-enabled: url-enabled,
+        desktop-notify: desktop-notify,
+        close-to-tray: close-to-tray,
+        hour: hour, automatic: automatic, startup: startup, hidden: hidden,
+        protocol: protocol, updates: updates, theme: theme,
+    };
+    private property <bool> settings-changed: saved-settings != current-settings || url != saved-url;
+    public function remember-settings() { saved-settings = current-settings; }
+    function revert-settings() {
+        url = saved-url;
+        auto-save = saved-settings.auto-save;
+        url-enabled = saved-settings.url-enabled;
+        desktop-notify = saved-settings.desktop-notify;
+        close-to-tray = saved-settings.close-to-tray;
+        hour = saved-settings.hour;
+        automatic = saved-settings.automatic;
+        startup = saved-settings.startup;
+        hidden = saved-settings.hidden;
+        protocol = saved-settings.protocol;
+        updates = saved-settings.updates;
+        theme = saved-settings.theme;
+    }
+    in property <[HistoryRow]> history;
     in-out property <int> filter;
-    in-out property <[bool]> weekdays: [true, true, true, true, true, false, false];
+
     in-out property <Command> confirm;
     out property <string> confirmed-version;
+    out property <string> confirmed-revision;
+    out property <int> confirmed-row;
     out property <string> confirmed-date;
     out property <string> confirmed-text;
+    out property <string> confirmed-url;
+    private property <string> confirmed-recipient;
     private property <string> question;
-    private property <[string]> pages: ["首页", "值日安排", "别名管理", "发送记录", "系统设置"];
+    private property <[string]> subtitles: [
+        "查看近期排班，核对并发送值日通知。",
+        "编辑值日表，分配交接日期并填充姓名。",
+        "管理姓名与别名，值日表中的匹配项会自动展开。",
+        "查看各次发送结果，按状态筛选记录。",
+        "管理通知地址、交接时间与应用偏好。",
+        "选择日期查看当天的人员与分工，排班以已保存的表格为准。"
+    ];
+    private property <[string]> pages: ["值日概览", "值日安排", "别名管理", "发送记录", "系统设置", "排班日历"];
     callback action(Command);
+    pure callback url-error(string) -> string;
+    pure callback hour-error(string) -> string;
 
     function ask(cmd: Command, prompt: string) {
+        if confirm != Command.idle { return; }
         confirmed-version = Sheet.conflict;
+        confirmed-revision = Sheet.revision;
+        confirmed-row = Sheet.r;
         confirmed-date = target;
         confirmed-text = preview;
+        confirmed-url = saved-url;
+        confirmed-recipient = recipient;
         confirm = cmd;
         question = prompt;
-        cancel.focus();
+        dialog.begin();
     }
 
-    function refresh() { ready = false; action(Command.preview); }
+    function refresh() {
+        ready = false;
+        loading = true;
+        if debounce.running { debounce.restart(); }
+        else { debounce.start(); }
+    }
+    debounce := Timer {
+        running: false;
+        interval: 150ms;
+        triggered => {
+            self.stop();
+            if root.page == 0 { root.action(Command.preview); }
+        }
+    }
     changed theme => {
         Palette.color-scheme = theme == 1 ? ColorScheme.light : theme == 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
 
+    private property <[image]> icons: [
+        @image-url("../icons/lucide/layout-dashboard.svg"), @image-url("../icons/lucide/file-spreadsheet.svg"),
+        @image-url("../icons/lucide/users-round.svg"), @image-url("../icons/lucide/history.svg"),
+        @image-url("../icons/lucide/settings.svg"), @image-url("../icons/lucide/calendar-days.svg")
+    ];
+    function navigate(i: int) {
+        if page != i && !Sheet.busy && !MonthView.exporting && !settings-saving && confirm == Command.idle {
+            // Keep the selected day on a direct calendar → editor → calendar trip.
+            // Leave the dashboard's automatic/manual preview choice untouched.
+            if page != 5 && page != 1 { edit-date = ""; }
+            page = i;
+            message = "";
+            action(Command.page);
+            if i != 1 { edit-date = ""; }
+        }
+    }
+    changed page => { HoverTip.label = ""; }
+
     HorizontalLayout {
+        x: 0px;
+        width: root.width;
+        height: root.height;
         Rectangle {
-            width: 158px;
+            background: Style.rail;
+            width: root.width < 960px ? 154px : 190px;
             VerticalLayout {
-                padding: 14px;
+                padding: 13px;
+                padding-top: 17px;
+                padding-bottom: 15px;
                 spacing: 6px;
                 HorizontalLayout {
-                    height: 68px;
-                    spacing: 8px;
-                    Image { source: @image-url("../icons/icon.png"); width: 28px; image-fit: contain; }
-                    Text { text: "AutoDuty"; font-size: 19px; font-weight: 700; }
-                }
-                for item[i] in root.pages: Rectangle {
-                    height: 42px;
-                    border-radius: 6px;
-                    background: root.page == i ? Palette.foreground.transparentize(0.92)
-                        : nav.has-hover ? Palette.foreground.transparentize(0.95) : transparent;
-                    animate background { duration: 120ms; }
-                    Rectangle {
-                        x: 0;
-                        y: 12px;
-                        width: 3px;
-                        height: 18px;
-                        background: root.page == i ? Palette.accent-background : transparent;
-                        border-radius: 2px;
+                    height: 54px;
+                    padding-left: root.width < 960px ? 2px : 4px;
+                    spacing: root.width < 960px ? 8px : 10px;
+                    Image {
+                        width: 36px;
+                        height: 36px;
+                        source: @image-url("../icons/icon-64.png");
+                        image-fit: contain;
                     }
-                    Text { x: 18px; text: item; font-weight: root.page == i ? 600 : 400; }
-                    nav := TouchArea {
-                        mouse-cursor: pointer;
-                        enabled: !Sheet.busy;
-                        clicked => {
-                            if root.page != i {
-                                root.page = i;
-                                root.message = "";
-                                root.action(Command.page);
-                            }
+                    VerticalLayout {
+                        spacing: 1px;
+                        alignment: center;
+                        Label {
+                            text: "AutoDuty";
+                            font-size: root.width < 960px ? 16px : 19px;
+                            font-weight: 700;
+                            color: Style.rail-text;
+                            height: 24px;
+                        }
+                        Hint { text: "值日管理"; color: Style.rail-muted; font-size: 12px; height: 17px; }
+                    }
+                }
+                Rectangle { height: 15px; }
+                for i in [0, 5, 1, 2, 3, 4]: VerticalLayout {
+                    spacing: 5px;
+                    if i == 0 || i == 3: Hint {
+                        text: i == 0 ? "工作台" : "通知";
+                        color: Style.rail-muted;
+                        height: 24px;
+                    }
+                    Tool {
+                        height: 42px;
+                        width: parent.width;
+                        icon: root.icons[i];
+                        icon-size: 17px;
+                        text: root.pages[i];
+                        rail: true;
+                        start: true;
+                        gap: 10px;
+                        selected: root.page == i;
+                        enabled: !Sheet.busy && !MonthView.exporting && !root.settings-saving && root.confirm == Command.idle;
+                        clicked => { root.navigate(i); }
+                    }
+                    if i == 2: Rectangle { height: 8px; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                if root.settings-changed: Hint {
+                    text: "设置尚未保存";
+                    height: 21px;
+                    color: #ebc58e;
+                }
+                Rule { background: Style.rail-line; }
+                HorizontalLayout {
+                    height: 29px;
+                    spacing: 7px;
+                    Rectangle {
+                        width: 7px;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 4px;
+                            background: root.configured ? Style.mint : #ebc58e;
                         }
                     }
+                    Hint {
+                        text: !root.saved-settings.url-enabled ? "URL 发送已关闭" : root.configured ? "已配置接收地址" : "尚未配置地址";
+                        color: Style.rail-text;
+                        font-size: 12px;
+                    }
                 }
-                Rectangle {}
-                Hint { text: root.version; horizontal-alignment: center; height: 30px; }
+                Hint { text: "v" + root.version; color: Style.rail-muted; height: 19px; font-size: 12px; }
             }
         }
 
         VerticalLayout {
-            padding: 20px;
-            spacing: 12px;
+            horizontal-stretch: 1;
+            padding: root.width < 960px || root.height < 650px ? 16px : 24px;
+            padding-top: root.height < 650px ? 13px : 18px;
+            spacing: root.height < 650px ? 10px : 14px;
             HorizontalLayout {
-                height: 38px;
-                Text { text: root.pages[root.page]; font-size: 26px; font-weight: 650; }
-                Hint { text: root.schedule; horizontal-alignment: right; }
-            }
-
-            if root.page == 0: VerticalLayout {
+                height: root.height < 650px ? 58px : 68px;
                 spacing: 12px;
-                HorizontalLayout {
-                    height: 104px;
-                    spacing: 12px;
-                    for name[i] in ["今日值日", "明日值日"]: Panel {
-                        VerticalLayout {
-                            padding: 16px;
-                            spacing: 6px;
-                            Hint { text: name; height: 18px; color: Palette.accent-background; }
-                            Text {
-                                text: i == 0 ? root.today : root.tomorrow;
-                                wrap: word-wrap;
-                                overflow: elide;
-                                font-weight: 600;
-                            }
-                        }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 4px;
+                    Label {
+                        text: root.pages[root.page];
+                        height: 34px;
+                        font-size: root.height < 650px ? 26px : 29px;
+                        font-weight: 700;
                     }
+                    Hint { text: root.subtitles[root.page]; height: 19px; font-size: 13px; }
                 }
-                if root.has-draft: Hint {
-                    text: "有未保存的表格草稿。预览和发送使用 Excel 中已保存的安排。";
-                    height: 20px;
-                    color: Palette.accent-background;
-                }
-                Panel {
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
-                        HorizontalLayout {
-                            height: 34px;
-                            spacing: 8px;
-                            Heading { text: "消息预览   " + root.target; }
-                            LineEdit {
-                                text <=> root.date;
-                                placeholder-text: "自动或 YYYY-MM-DD";
-                                width: 182px;
-                                enabled: !root.sending;
-                                edited(t) => { root.refresh(); }
-                            }
-                            Button { text: "恢复自动"; enabled: root.date != "" && !root.sending; clicked => {
-                                root.date = ""; root.refresh();
-                            } }
-                            Button { text: "刷新"; clicked => { root.refresh(); } }
-                        }
-                        TextEdit { text: root.preview; read-only: true; wrap: word-wrap; vertical-stretch: 2; }
-                        Hint {
-                            text: root.template != root.saved-template
-                                ? "模板尚未保存。手动发送使用当前预览，定时发送使用已保存模板。"
-                                : "消息模板    ·    用 {值日生} 列出所有人，或用 {表头} 引用列。留空使用默认模板。";
-                            height: 20px;
-                        }
-                        TextEdit {
-                            text <=> root.template;
-                            read-only: root.sending;
-                            edited(t) => { root.refresh(); }
-                            vertical-stretch: 1;
-                        }
-                        HorizontalLayout {
-                            height: 34px;
-                            spacing: 8px;
-                            Hint { text: root.latest; }
-                            Button { text: "保存模板"; enabled: root.template != root.saved-template; clicked => { root.action(Command.template); } }
-                            Button {
-                                text: root.sending ? "正在发送…" : "手动发送";
-                                primary: true;
-                                enabled: root.ready && !root.sending;
-                                clicked => { root.ask(Command.send, "确认发送 " + root.target + " 的消息？\n" + root.preview); }
-                            }
-                        }
-                    }
+                if root.page == 1 || root.page == 2: Badge {
+                    text: Sheet.busy ? "读取中" : Sheet.conflict != "" ? "版本冲突" : Sheet.pending ? "等待自动保存" : Sheet.dirty ? "未保存" : "Excel 工作簿";
+                    foreground: Sheet.dirty || Sheet.conflict != "" ? Style.warning : Style.accent;
+                    fill: Sheet.dirty || Sheet.conflict != "" ? Style.caution : Style.selected;
                 }
             }
 
+            if root.page == 0: Dashboard {
+                active: root.confirm == Command.idle;
+                today: root.today;
+                tomorrow: root.tomorrow;
+                latest: root.latest;
+                schedule: root.schedule;
+                date <=> root.date;
+                template <=> root.template;
+                saved-template: root.saved-template;
+                template-saving: root.template-saving;
+                template-error: root.template-error;
+                template-hint: root.template-hint;
+                preview: root.preview;
+                unassigned: root.unassigned;
+                target: root.target;
+                ready: root.ready;
+                loading: root.loading;
+                sending: root.sending;
+                configured: root.configured;
+                url-enabled: root.saved-settings.url-enabled;
+                has-draft: root.has-draft;
+                navigate(i) => { root.navigate(i); }
+                action(cmd) => { root.action(cmd); }
+                refresh => { root.refresh(); }
+                send => { root.ask(Command.send, root.preview); }
+                copied => { root.message = "消息已复制"; }
+            }
             if root.page == 1 || root.page == 2: WorkbookPage {
                 duty: root.page == 1;
                 active: root.confirm == Command.idle;
                 action(cmd) => { root.action(cmd); }
                 ask(cmd, prompt) => { root.ask(cmd, prompt); }
             }
-
-            if root.page == 3: VerticalLayout {
-                spacing: 10px;
-                HorizontalLayout {
-                    spacing: 12px;
-                    height: 34px;
-                    ComboBox {
-                        model: ["全部记录", "发送成功", "发送失败"];
-                        current-index <=> root.filter;
-                        selected(t) => { root.action(Command.history); }
-                    }
-                    Hint { text: "共 " + root.history.length + " 条   ·   保留最近 100 次发送结果"; horizontal-alignment: right; }
-                }
-                if root.history.length == 0: Hint { text: "暂无符合条件的发送记录"; horizontal-alignment: center; }
-                ListView {
-                    for entry in root.history: Panel {
-                        height: 54px;
-                        Text { x: 12px; width: parent.width - 24px; text: entry; wrap: word-wrap; }
-                    }
+            if root.page == 5: CalendarPage {
+                compact: root.height < 650px;
+                action(cmd) => { root.action(cmd); }
+                preview(d) => { root.date = d; root.navigate(0); }
+                edit(d, add) => {
+                    root.edit-date = d;
+                    root.add-day = add;
+                    root.navigate(1);
+                    root.add-day = false;
                 }
             }
-
-            if root.page == 4: Panel {
-                VerticalLayout {
-                    padding: 18px;
-                    spacing: 12px;
-                    Heading { text: "通知与排班"; height: 26px; }
-                    LineEdit { text <=> root.url; placeholder-text: "接收地址（HTTP 或 HTTPS）"; }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        height: 34px;
-                        CheckBox { text: "定时发送"; checked <=> root.automatic; }
-                        Text { text: "交接整点（0–23）"; }
-                        LineEdit { width: 70px; text <=> root.hour; }
-                        ComboBox { model: ["跟随系统", "浅色", "深色"]; current-index <=> root.theme; }
-                    }
-                    Hint { text: "每天在交接整点切换到次日。手选日期仅影响首页预览和手动发送。"; height: 20px; }
-                    if root.windows-host: HorizontalLayout {
-                        height: 32px;
-                        spacing: 10px;
-                        CheckBox { text: "开机启动"; checked <=> root.startup; }
-                        CheckBox { text: "开机时隐藏到托盘"; checked <=> root.hidden; }
-                        CheckBox { text: "注册 duty:// 协议"; checked <=> root.protocol; }
-                    }
-                    CheckBox { text: "启动时检查更新"; checked <=> root.updates; }
-                    HorizontalLayout {
-                        height: 34px;
-                        spacing: 8px;
-                        Button { text: "保存设置"; primary: true; clicked => { root.action(Command.settings); } }
-                        Button { text: "检查更新"; clicked => { root.action(Command.update); } }
-                        Button { text: "下载页面"; clicked => { root.action(Command.download); } }
-                        Rectangle {}
-                        Button { text: "退出程序"; clicked => { root.action(Command.quit); } }
-                    }
-                    Rectangle {}
-                    Hint { text: "关于 AutoDuty  ·  " + root.version; height: 20px; }
-                    AboutSlint {}
-                }
+            if root.page == 3: HistoryPage {
+                history: root.history;
+                filter <=> root.filter;
+                reload => { root.action(Command.history); }
             }
-            Text { text: root.message; height: 38px; wrap: word-wrap; overflow: elide; color: Palette.accent-background; }
+            if root.page == 4: SettingsPage {
+                version: root.version;
+                windows-host: root.windows-host;
+                url <=> root.url;
+                saved-url: root.saved-url;
+                url-error: root.url-error(root.url);
+                saving: root.settings-saving;
+                modified: root.settings-changed;
+                revert => { root.revert-settings(); }
+                hour <=> root.hour;
+                hour-error: root.hour-error(root.hour);
+                auto-save <=> root.auto-save;
+                url-enabled <=> root.url-enabled;
+                desktop-notify <=> root.desktop-notify;
+                close-to-tray <=> root.close-to-tray;
+                automatic <=> root.automatic;
+                startup <=> root.startup;
+                hidden <=> root.hidden;
+                protocol <=> root.protocol;
+                updates <=> root.updates;
+                theme <=> root.theme;
+                action(cmd) => { root.action(cmd); }
+            }
         }
     }
-
-    Rectangle {
-        visible: root.confirm != Command.idle;
-        background: #0006;
-        TouchArea {}
-        Panel {
-            width: 566px;
-            height: 280px;
-            background: Palette.background;
-            VerticalLayout {
-                padding: 24px;
-                spacing: 14px;
-                Heading { text: root.confirm == Command.assign ? "选择交接日" : "请确认操作"; height: 26px; }
-                TextEdit { text: root.question; read-only: true; wrap: word-wrap; }
-                if root.confirm == Command.assign: HorizontalLayout {
-                    height: 32px;
-                    spacing: 4px;
-                    for day[i] in ["一", "二", "三", "四", "五", "六", "日"]: CheckBox {
-                        text: "周" + day;
-                        checked: root.weekdays[i];
-                        toggled => { root.weekdays[i] = self.checked; }
-                    }
-                }
-                HorizontalLayout {
-                    height: 34px;
-                    spacing: 12px;
-                    cancel := Button { text: "取消"; clicked => { root.confirm = Command.idle; } }
-                    Button { text: "确认"; primary: true; clicked => { root.action(root.confirm); root.confirm = Command.idle; } }
-                }
-            }
+    if root.message != "": Rectangle {
+        width: min(580px, note.preferred-width + 78px);
+        height: max(42px, note.preferred-height + 14px);
+        x: root.width - self.width - 18px;
+        y: 14px;
+        background: Style.ink;
+        border-radius: 8px;
+        note := Label {
+            x: 16px;
+            width: parent.width - 62px;
+            text: root.message;
+            color: Style.surface;
+            wrap: word-wrap;
         }
+        Glyph {
+            x: parent.width - 30px;
+            source: @image-url("../icons/lucide/x.svg");
+            colorize: Style.surface;
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { root.message = ""; } }
+    }
+    feedback := Timer {
+        interval: 5s;
+        running: root.message != "";
+        triggered => { root.message = ""; }
+    }
+    changed message => { if root.message != "" { feedback.restart(); } }
+    dialog := Confirmation {
+        // Modal content must never constrain the size of the main window.
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        visible: root.confirm != Command.idle;
+        command: root.confirm;
+        question: root.question;
+        target: root.confirmed-date;
+        recipient: root.confirmed-recipient;
+        open-backups => { root.action(Command.open-backups); }
+        dismiss => { root.confirm = Command.idle; }
+        accept-command => { root.action(root.confirm); root.confirm = Command.idle; }
+    }
+    if HoverTip.label != "" && root.confirm == Command.idle: Rectangle {
+        width: tip.preferred-width + 18px;
+        height: 28px;
+        x: clamp(HoverTip.left - self.width / 2, 6px, root.width - self.width - 6px);
+        y: HoverTip.top - self.height - 4px;
+        background: Style.ink;
+        border-radius: 4px;
+        tip := Hint { text: HoverTip.label; color: Style.surface; horizontal-alignment: center; }
     }
 }

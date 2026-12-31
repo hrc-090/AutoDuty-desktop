@@ -8,6 +8,10 @@ use std::{path::PathBuf, sync::Mutex};
 pub struct Config {
     pub api_url: String,
     pub switch_hour: u8,
+    pub auto_save: bool,
+    pub url_enabled: bool,
+    pub desktop_notify: bool,
+    pub close_to_tray: bool,
     pub auto_notify: bool,
     pub auto_start: bool,
     pub start_hidden: bool,
@@ -22,6 +26,10 @@ impl Default for Config {
         Self {
             api_url: String::new(),
             switch_hour: 18,
+            auto_save: true,
+            url_enabled: true,
+            desktop_notify: cfg!(windows),
+            close_to_tray: true,
             auto_notify: false,
             auto_start: false,
             start_hidden: false,
@@ -38,6 +46,10 @@ impl Default for Config {
 pub struct ConfigPatch {
     pub api_url: Option<String>,
     pub switch_hour: Option<u8>,
+    pub auto_save: Option<bool>,
+    pub url_enabled: Option<bool>,
+    pub desktop_notify: Option<bool>,
+    pub close_to_tray: Option<bool>,
     pub auto_notify: Option<bool>,
     pub auto_start: Option<bool>,
     pub start_hidden: Option<bool>,
@@ -45,6 +57,24 @@ pub struct ConfigPatch {
     pub auto_update: Option<bool>,
     pub theme: Option<String>,
     pub duty_template: Option<String>,
+}
+
+/// Parse the saved webhook without connecting to it. Empty input disables delivery.
+pub fn notification_url(value: &str) -> Result<Option<Url>> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let url = Url::parse(value)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
+        .ok_or("请输入有效的 HTTP 或 HTTPS 接收地址")?;
+    Ok(Some(url))
 }
 
 impl Config {
@@ -56,17 +86,7 @@ impl Config {
             return Err("主题设置无效".into());
         }
         self.api_url = self.api_url.trim().into();
-        if !self.api_url.is_empty() {
-            let valid = Url::parse(&self.api_url).is_ok_and(|url| {
-                matches!(url.scheme(), "http" | "https")
-                    && url.has_host()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-            });
-            if !valid {
-                return Err("请输入有效的 HTTP 或 HTTPS 接收地址".into());
-            }
-        }
+        notification_url(&self.api_url)?;
         Ok(())
     }
 
@@ -74,6 +94,10 @@ impl Config {
         let mut next = Self {
             api_url: patch.api_url.unwrap_or_else(|| self.api_url.clone()),
             switch_hour: patch.switch_hour.unwrap_or(self.switch_hour),
+            auto_save: patch.auto_save.unwrap_or(self.auto_save),
+            url_enabled: patch.url_enabled.unwrap_or(self.url_enabled),
+            desktop_notify: patch.desktop_notify.unwrap_or(self.desktop_notify),
+            close_to_tray: patch.close_to_tray.unwrap_or(self.close_to_tray),
             auto_notify: patch.auto_notify.unwrap_or(self.auto_notify),
             auto_start: patch.auto_start.unwrap_or(self.auto_start),
             start_hidden: patch.start_hidden.unwrap_or(self.start_hidden),

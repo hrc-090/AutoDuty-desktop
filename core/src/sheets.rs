@@ -1,9 +1,9 @@
 use crate::{
     Preview, Result, Table,
-    duty::{Aliases, Ambiguity},
+    duty::{Aliases, Ambiguity, Month, task},
     excel, storage,
 };
-use chrono::{Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
@@ -11,6 +11,12 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+
+mod backups;
+pub use backups::Backup;
+mod import;
+pub use import::ImportPlan;
+mod report;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -31,10 +37,10 @@ impl Kind {
         let strings = |values: &[&str]| values.iter().map(|s| s.to_string()).collect();
         match self {
             Self::Duty => Table {
-                headers: strings(&["星期", "扫", "拖", "倒", "伞", "值日日期", "组次", "注"]),
+                headers: strings(&["值日日期", "星期", "扫", "拖", "倒", "伞", "组次", "注"]),
                 rows: vec![
-                    strings(&["", "张三", "李四", "王五", "赵六", "", "1", ""]),
-                    strings(&["", "钱七", "孙八", "周九", "吴十", "", "2", ""]),
+                    strings(&["", "", "张三", "李四", "王五", "赵六", "1", ""]),
+                    strings(&["", "", "钱七", "孙八", "周九", "吴十", "2", ""]),
                 ],
             },
             Self::Alias => Table {
@@ -51,6 +57,9 @@ pub struct Snapshot {
     #[serde(flatten)]
     pub table: Table,
     pub date_index: Option<usize>,
+    /// Pre-migration column for replaying hash-only editor journals.
+    #[serde(skip)]
+    pub source_date_index: Option<usize>,
     pub version: String,
 }
 
@@ -58,8 +67,13 @@ pub struct Snapshot {
 pub enum Edit {
     Save(Table),
     Import(PathBuf),
-    Assign { weekdays: Vec<u8> },
+    ReviewedImport(ImportPlan),
+    Assign {
+        weekdays: Vec<u8>,
+    },
     Fill,
+    /// Resolve names against unsaved edits in one workbook transaction.
+    FillDraft(Table),
 }
 
 #[derive(Debug, Deserialize)]
@@ -89,6 +103,8 @@ pub struct EditResult {
     pub changed: usize,
     pub ambiguities: Vec<Ambiguity>,
     pub version: String,
+    #[serde(skip)]
+    pub alias_version: Option<String>,
 }
 
 impl EditResult {
@@ -105,7 +121,7 @@ impl EditResult {
 struct Cached {
     snapshot: Snapshot,
     aliases: Aliases,
-    recent: Mutex<VecDeque<(NaiveDate, Result<usize>)>>,
+    recent: Mutex<VecDeque<(NaiveDate, Result<Month>)>>,
 }
 
 /// A consistent, read-only pair of workbooks for rendering several previews.
@@ -116,20 +132,42 @@ pub struct Roster {
 }
 
 impl Roster {
+    pub fn validate_template(&self, template: &str) -> Result<()> {
+        crate::template::validate(&self.duty.snapshot.table.headers, template)
+    }
+
+    /// Offer only unique, usable header names in the notification editor.
+    pub fn example_field(&self) -> Option<&str> {
+        let headers = &self.duty.snapshot.table.headers;
+        let mut counts = HashMap::new();
+        for name in headers {
+            *counts.entry(name.as_str()).or_insert(0usize) += 1;
+        }
+        headers.iter().map(String::as_str).find(|&name| {
+            task(name) && name != "值日生" && !name.contains(['{', '}']) && counts[name] == 1
+        })
+    }
+
     pub fn preview(&self, target: NaiveDate, template: &str) -> Preview {
         let table = &self.duty.snapshot.table;
         let assignment = {
-            // Typing a template should not rescan all dates on every keystroke.
-            // A new file hash creates a new Cached instance with an empty index.
+            // Every day in a month shares one lookup table. A new file hash
+            // creates a new Cached instance and invalidates all prior lookups.
+            let first = target.with_day(1).unwrap();
             let mut recent = self.duty.recent.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((_, value)) = recent.iter().find(|(date, _)| *date == target) {
-                value.clone()
-            } else {
-                let value = table.assignment(target);
-                recent.push_front((target, value.clone()));
-                recent.truncate(8);
-                value
-            }
+            let pos = recent
+                .iter()
+                .position(|(date, _)| *date == first)
+                .unwrap_or_else(|| {
+                    recent.push_front((first, table.month(first)));
+                    recent.truncate(8);
+                    0
+                });
+            recent[pos]
+                .1
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|days| days[target.day0() as usize].row())
         };
         match assignment {
             Ok(i) => table.preview_row(i, &self.aliases.aliases, target, template),
@@ -193,13 +231,18 @@ impl Workbooks {
         {
             return Ok(cached.clone());
         }
-        let table = excel::parse(kind, &bytes)?;
+        let mut table = excel::parse(kind, &bytes)?;
+        let source_date_index = table.date_index();
+        if kind == Kind::Duty {
+            table.date_first()?;
+        }
         let aliases = if kind == Kind::Alias {
             Aliases::new(&table)
         } else {
             Aliases::default()
         };
         let snapshot = Snapshot {
+            source_date_index,
             date_index: table.date_index(),
             table,
             version: id,
@@ -224,6 +267,15 @@ impl Workbooks {
             duty: self.load(&mut cache, Kind::Duty)?,
             aliases: self.load(&mut cache, Kind::Alias)?,
         })
+    }
+
+    pub(crate) fn validate_template(&self, template: &str) -> Result<()> {
+        if template.trim().is_empty() {
+            return Ok(());
+        }
+        let mut cache = self.cache.lock().map_err(|_| "读取表格失败")?;
+        let duty = self.load(&mut cache, Kind::Duty)?;
+        crate::template::validate(&duty.snapshot.table.headers, template)
     }
 
     pub(crate) fn preview(&self, target: NaiveDate, template: &str) -> Result<Preview> {
@@ -265,23 +317,17 @@ impl Workbooks {
             ..Default::default()
         };
         let today = Local::now().date_naive();
-        let table = match edit {
+        let mut table = match edit {
             Edit::Save(table) => {
                 result.message = "表格已保存".into();
                 excel::normalize(kind, table)?
             }
-            Edit::Import(path) => {
-                let bytes = fs::read(path).map_err(|e| format!("无法读取所选文件：{e}"))?;
-                let mut table = excel::parse(kind, &bytes)?;
-                if table.rows.is_empty() {
-                    return Err("文件为空或没有数据行".into());
-                }
-                if kind == Kind::Duty && table.date_index().is_none() {
-                    table.headers.insert(0, "值日日期".into());
-                    for row in &mut table.rows {
-                        row.insert(0, String::new());
-                    }
-                }
+            Edit::Import(_) | Edit::ReviewedImport(_) => {
+                let table = match edit {
+                    Edit::Import(path) => ImportPlan::read(kind, path)?.into_table(),
+                    Edit::ReviewedImport(plan) => plan.checked_table(kind)?,
+                    _ => unreachable!(),
+                };
                 result.message = format!("导入成功，共 {} 条记录", table.rows.len());
                 table
             }
@@ -298,12 +344,20 @@ impl Workbooks {
                 result.message = format!("已分配 {} 组的值日日期", result.assigned);
                 table
             }
-            Edit::Fill if kind == Kind::Duty => {
+            Edit::Fill | Edit::FillDraft(_) if kind == Kind::Duty => {
                 let aliases = self.load(&mut cache, Kind::Alias)?;
-                let mut table = old.table.clone();
-                result.ambiguities = table.fill(&aliases.aliases);
-                result.message = if table != old.table {
+                result.alias_version = Some(aliases.snapshot.version.clone());
+                let mut table = match edit {
+                    Edit::FillDraft(draft) => excel::normalize(kind, draft)?,
+                    _ => old.table.clone(),
+                };
+                table.date_first()?;
+                let (choices, changed) = table.fill(&aliases.aliases);
+                result.ambiguities = choices;
+                result.message = if changed {
                     "已填充可确定的姓名"
+                } else if table != old.table {
+                    "草稿已保存，没有可自动替换的姓名"
                 } else {
                     "没有可自动替换的姓名"
                 }
@@ -313,9 +367,15 @@ impl Workbooks {
             _ => return Err("此操作仅适用于值日表".into()),
         };
         if kind == Kind::Duty {
+            table.date_first()?;
             table.validate_dates(today)?;
         }
-        if table == old.table {
+        if table == old.table && (kind != Kind::Duty || old.source_date_index == Some(0)) {
+            let latest = self.version(kind)?;
+            if latest != expected {
+                return Ok(EditResult::conflict(latest));
+            }
+            self.check_alias_version(result.alias_version.as_deref())?;
             return Ok(result);
         }
         result.changed = table
@@ -325,17 +385,16 @@ impl Workbooks {
             .filter(|(a, b)| a != b)
             .count()
             + table.rows.len().abs_diff(old.table.rows.len());
-        let path = self.path(kind);
         let bytes = excel::encode(kind, &table)?;
-        let staged = storage::stage(&path, &bytes)?;
-        // Excel may have replaced the file while we generated the new workbook.
-        let latest = self.version(kind)?;
-        if latest != expected {
-            return Ok(EditResult::conflict(latest));
+        self.replace(&mut cache, kind, expected, &bytes, result)
+    }
+
+    fn check_alias_version(&self, expected: Option<&str>) -> Result<()> {
+        if let Some(version) = expected
+            && self.version(Kind::Alias)? != version
+        {
+            return Err("别名表已改变，请重新填充姓名".into());
         }
-        storage::commit(&path, staged)?;
-        result.version = version(&bytes);
-        cache.remove(&kind);
-        Ok(result)
+        Ok(())
     }
 }
