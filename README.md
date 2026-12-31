@@ -1,17 +1,17 @@
 # ![AutoDuty](icons/icon-48.png) AutoDuty 原生桌面版
 
-AutoDuty 用 Excel 管理值日安排。可以在日历中补排一天，也可以按交接日批量排班，核对后复制消息、发送通知或导出可打印的月表。当前预发布版为 [2.1.0-beta.4](https://github.com/hrc-090/AutoDuty-desktop/releases/tag/v2.1.0-beta.4)，开发分支为 `refactor/rust-native`。
+AutoDuty 用 Excel 管理值日安排。可以在日历中补排一天，也可以按交接日批量排班，核对后复制消息、发送通知或导出可打印的月表。当前正式版为 [2.1.0](https://github.com/hrc-090/AutoDuty-desktop/releases/tag/v2.1.0)，开发分支为 `refactor/rust-native`。
 
 ## 在 Windows x64 上使用
 
-- 安装版运行 `AutoDuty-Setup-x64.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\AutoDutyNative`。显示异常时，可从开始菜单选择「AutoDuty 软件渲染模式」。
+- 安装版运行 `AutoDuty-Setup-x64.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\AutoDutyNative`。从 2.1 测试版升级时，请退出程序后再覆盖安装。新版快捷方式显示为「AutoDuty 原生版」。显示异常时，可从开始菜单选择「AutoDuty 软件渲染模式」。
 - 便携版先把 `AutoDuty-Portable-x64.zip` 解压到固定目录，再运行 `AutoDuty.exe`。也可用 `AutoDuty.exe --software` 启动。用便携版注册开机启动或协议后，请先关闭这些选项再移动程序。
 - 两种版本共用 `%APPDATA%\com.hrc090.autoduty`。升级前请退出托盘中的旧程序，保存或归档草稿，再复制整个数据目录备份。卸载安装版会保留数据。退回旧版前请先处理草稿，旧版可能无法读取新的撤销和重做记录。
 - 新用户首次启动会看到示例表，自动发送默认关闭。仅在新目录中没有配置、工作簿和历史时尝试从 `%APPDATA%\AutoDuty` 迁移 1.x。原文件保留，迁移不会自动启用后台操作。
 
 ## 在 Linux x86-64 上使用
 
-在 Debian 12 的图形桌面中，下载后运行 `sudo apt install ./autoduty-2.1.0-beta.4-amd64.deb`，再从应用菜单打开 AutoDuty。免安装包解压后运行 `./AutoDuty/autoduty`。两种方式均需 X11 或 XWayland。同一数据目录只运行一个实例，Linux 下关闭窗口会退出。安装、依赖、数据备份、卸载和平台差异见 [Linux 使用说明](README-Linux.md)。
+在 Debian 12 的图形桌面中，下载后运行 `sudo apt install ./autoduty-2.1.0-amd64.deb`，再从应用菜单打开 AutoDuty。免安装包解压后运行 `./AutoDuty/autoduty`。两种方式均需 X11 或 XWayland。同一数据目录只运行一个实例，Linux 下关闭窗口会退出。安装、依赖、数据备份、卸载和平台差异见 [Linux 使用说明](README-Linux.md)。
 
 ## 第一次排班
 
