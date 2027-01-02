@@ -1,6 +1,6 @@
 use crate::{Ui, deliver, grid::err, ui};
 use crate::{argument, send_arg};
-use autoduty_core::{Config, Result, Service, Source};
+use autoduty_core::{Config, ConfigPatch, Result, Service, Source};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::ComponentHandle;
 use std::{
@@ -27,6 +27,11 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static APP: OnceLock<(Arc<Service>, Ui, tokio::runtime::Handle)> = OnceLock::new();
 const EVENT: u32 = WM_APP + 8;
 const LAUNCH: u32 = WM_APP + 9;
+const APP_REGISTRY_NAME: &str = "AutoDuty";
+const APP_CAPABILITIES: &str = r"Software\AutoDuty\Capabilities";
+const PROTOCOL_PROG_ID: &str = "AutoDuty.URL";
+const USER_CHOICE: &str =
+    r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\duty\UserChoice";
 // The lock belongs to one data directory. Direct launches to that same
 // profile even when an isolated test or another profile is also running.
 fn window_name(dir: &Path) -> HSTRING {
@@ -75,54 +80,30 @@ pub fn instance(dir: &Path) -> Result<Option<File>> {
 }
 const PROTOCOL_BACKUP: &str = r"Software\AutoDuty\ProtocolBackup";
 
-fn protocol_command(root: &Key) -> Option<String> {
-    let duty = root.open("duty").ok()?;
-    let shell = duty.open("shell").ok();
+fn class_command(root: &Key, prog_id: &str) -> Option<String> {
+    let class = root.open(prog_id).ok()?;
+    let shell = class.open("shell").ok();
     let verb = shell
         .as_ref()
         .and_then(|key| key.get_string("").ok())
         .filter(|verb| !verb.is_empty())
         .unwrap_or_else(|| "open".into());
-    duty.open(format!(r"shell\{verb}\command"))
+    class
+        .open(format!(r"shell\{verb}\command"))
         .and_then(|key| key.get_string(""))
         .ok()
 }
 
-fn protocol_executable() -> Option<String> {
-    let mut length = 0;
-    unsafe {
-        let _ = AssocQueryStringW(
-            ASSOCF_IS_PROTOCOL,
-            ASSOCSTR_EXECUTABLE,
-            w!("duty"),
-            PCWSTR::null(),
-            None,
-            &mut length,
-        );
+fn protocol_command(root: &Key) -> Option<String> {
+    class_command(root, "duty")
+}
+
+fn command_executable(command: &str) -> Option<&str> {
+    let command = command.trim_start();
+    if let Some(quoted) = command.strip_prefix('"') {
+        return quoted.split_once('"').map(|(path, _)| path);
     }
-    if length == 0 {
-        return None;
-    }
-    let mut buffer = vec![0u16; length as usize];
-    unsafe {
-        if AssocQueryStringW(
-            ASSOCF_IS_PROTOCOL,
-            ASSOCSTR_EXECUTABLE,
-            w!("duty"),
-            PCWSTR::null(),
-            Some(PWSTR(buffer.as_mut_ptr())),
-            &mut length,
-        )
-        .is_err()
-        {
-            return None;
-        }
-    }
-    let end = buffer
-        .iter()
-        .position(|&unit| unit == 0)
-        .unwrap_or(buffer.len());
-    Some(String::from_utf16_lossy(&buffer[..end]))
+    command.split_whitespace().next()
 }
 
 fn same_executable(left: &str, right: &str) -> bool {
@@ -135,12 +116,133 @@ pub fn protocol_conflict() -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
-    if let Some(handler) = protocol_executable() {
-        return !same_executable(&handler, &exe.to_string_lossy());
+    let command = match CURRENT_USER.open(USER_CHOICE) {
+        Ok(choice) => choice
+            .get_string("ProgId")
+            .ok()
+            .and_then(|prog_id| class_command(CLASSES_ROOT, &prog_id)),
+        Err(_) => protocol_command(CLASSES_ROOT),
+    };
+    match command {
+        Some(command) => command_executable(&command)
+            .is_none_or(|handler| !same_executable(handler, &exe.to_string_lossy())),
+        None => CLASSES_ROOT.open("duty").is_ok(),
     }
-    let expected = format!("\"{}\" \"%1\"", exe.display());
-    CLASSES_ROOT.open("duty").is_ok()
-        && protocol_command(CLASSES_ROOT).as_deref() != Some(expected.as_str())
+}
+
+fn register_capabilities(exe: &Path) -> Result<()> {
+    if registered_application_path()?.is_some_and(|path| path != APP_CAPABILITIES) {
+        return Err("AutoDuty 的默认应用名称已被其他程序占用".into());
+    }
+    let capabilities = CURRENT_USER.create(APP_CAPABILITIES).map_err(err)?;
+    capabilities
+        .set_string("ApplicationName", APP_REGISTRY_NAME)
+        .map_err(err)?;
+    capabilities
+        .set_string(
+            "ApplicationDescription",
+            "AutoDuty 值日安排与 duty:// 链接处理程序",
+        )
+        .map_err(err)?;
+    capabilities
+        .set_string("ApplicationIcon", format!("{},0", exe.display()))
+        .map_err(err)?;
+    capabilities
+        .create("URLAssociations")
+        .and_then(|associations| associations.set_string("duty", PROTOCOL_PROG_ID))
+        .map_err(err)?;
+    CURRENT_USER
+        .create(r"Software\RegisteredApplications")
+        .and_then(|applications| applications.set_string(APP_REGISTRY_NAME, APP_CAPABILITIES))
+        .map_err(err)
+}
+
+fn register_protocol_classes(classes: &Key, exe: &Path) -> Result<()> {
+    let cmd = format!("\"{}\" \"%1\"", exe.display());
+    if classes.open(PROTOCOL_PROG_ID).is_ok()
+        && class_command(classes, PROTOCOL_PROG_ID).as_deref() != Some(cmd.as_str())
+    {
+        return Err("AutoDuty 的协议处理程序标识已被其他程序占用".into());
+    }
+    let app = classes.create(PROTOCOL_PROG_ID).map_err(err)?;
+    app.set_string("", "URL:AutoDuty").map_err(err)?;
+    app.set_string("URL Protocol", "").map_err(err)?;
+    app.create("shell")
+        .and_then(|shell| shell.set_string("", "open"))
+        .map_err(err)?;
+    app.create(r"shell\open\command")
+        .and_then(|command| command.set_string("", &cmd))
+        .map_err(err)?;
+    if let Ok(command) = app.open(r"shell\open\command") {
+        let _ = command.remove_value("DelegateExecute");
+    }
+
+    let scheme = classes.create("duty").map_err(err)?;
+    scheme.set_string("", "URL:AutoDuty").map_err(err)?;
+    scheme.set_string("URL Protocol", "").map_err(err)?;
+    scheme
+        .create("shell")
+        .and_then(|shell| shell.set_string("", "open"))
+        .map_err(err)?;
+    scheme
+        .create(r"shell\open\command")
+        .and_then(|command| command.set_string("", cmd))
+        .map_err(err)?;
+    if let Ok(command) = scheme.open(r"shell\open\command") {
+        let _ = command.remove_value("DelegateExecute");
+    }
+    Ok(())
+}
+
+fn remove_capabilities() -> Result<()> {
+    let registered_path = registered_application_path()?;
+    if registered_path
+        .as_deref()
+        .is_some_and(|path| path != APP_CAPABILITIES)
+    {
+        return Ok(());
+    }
+    if registered_path.as_deref() == Some(APP_CAPABILITIES) {
+        CURRENT_USER
+            .open(r"Software\RegisteredApplications")
+            .and_then(|applications| applications.remove_value(APP_REGISTRY_NAME))
+            .map_err(err)?;
+    }
+    if CURRENT_USER.open(APP_CAPABILITIES).is_ok() {
+        CURRENT_USER.remove_tree(APP_CAPABILITIES).map_err(err)?;
+    }
+    Ok(())
+}
+
+fn registered_application_path() -> Result<Option<String>> {
+    let applications = match CURRENT_USER.open(r"Software\RegisteredApplications") {
+        Ok(applications) => Some(applications),
+        Err(error)
+            if error.code() == ERROR_FILE_NOT_FOUND.to_hresult()
+                || error.code() == ERROR_PATH_NOT_FOUND.to_hresult() =>
+        {
+            None
+        }
+        Err(error) => return Err(err(error)),
+    };
+    let registered_path = match applications.as_ref() {
+        Some(applications) => match applications.get_string(APP_REGISTRY_NAME) {
+            Ok(path) => Some(path),
+            Err(error)
+                if error.code() == ERROR_FILE_NOT_FOUND.to_hresult()
+                    || error.code() == ERROR_PATH_NOT_FOUND.to_hresult() =>
+            {
+                None
+            }
+            Err(error) => return Err(err(error)),
+        },
+        None => None,
+    };
+    Ok(registered_path)
+}
+
+fn capabilities_registered() -> bool {
+    registered_application_path().is_ok_and(|path| path.as_deref() == Some(APP_CAPABILITIES))
 }
 
 fn snapshot_value(
@@ -286,24 +388,77 @@ fn registry(protocol: bool, enabled: bool, force: bool) -> Result<()> {
         if protocol_conflict() && !force {
             return Err("duty:// 已由其他程序注册，请使用“强制注册”按钮接管".into());
         }
-        if force {
-            backup_user_protocol(&classes)?;
+        let direct_handler_existed = protocol_command(&classes).as_deref() == Some(cmd.as_str());
+        let app_handler_existed = classes.open(PROTOCOL_PROG_ID).is_ok();
+        let capabilities_existed = capabilities_registered();
+        backup_user_protocol(&classes)?;
+        let registered: Result<()> = (|| {
+            register_protocol_classes(&classes, &exe)?;
+            register_capabilities(&exe)?;
+            let command = classes
+                .open(r"duty\shell\open\command")
+                .and_then(|key| key.get_string(""))
+                .map_err(err)?;
+            if command != cmd {
+                return Err("duty:// 注册表写入校验失败".into());
+            }
+            if class_command(&classes, PROTOCOL_PROG_ID).as_deref() != Some(cmd.as_str()) {
+                return Err("AutoDuty 默认应用声明校验失败".into());
+            }
+            Ok(())
+        })();
+        if let Err(error) = registered {
+            let rollback: Result<()> = (|| {
+                if !direct_handler_existed
+                    && !restore_user_protocol(&classes)?
+                    && protocol_command(&classes).as_deref() == Some(cmd.as_str())
+                {
+                    classes.remove_tree("duty").map_err(err)?;
+                }
+                if !app_handler_existed
+                    && class_command(&classes, PROTOCOL_PROG_ID).as_deref() == Some(cmd.as_str())
+                {
+                    classes.remove_tree(PROTOCOL_PROG_ID).map_err(err)?;
+                }
+                if !capabilities_existed {
+                    remove_capabilities()?;
+                }
+                Ok(())
+            })();
+            return match rollback {
+                Ok(()) => Err(error),
+                Err(rollback_error) => {
+                    Err(format!("{error}，注册失败后的回滚未完成：{rollback_error}"))
+                }
+            };
         }
-        let key = classes.create("duty").map_err(err)?;
-        key.set_string("", "URL:AutoDuty").map_err(err)?;
-        key.set_string("URL Protocol", "").map_err(err)?;
-        key.create("shell")
-            .and_then(|shell| shell.set_string("", "open"))
-            .map_err(err)?;
-        let command = key.create(r"shell\open\command").map_err(err)?;
-        let _ = command.remove_value("DelegateExecute");
-        command.set_string("", cmd).map_err(err)?;
-    } else if protocol_command(&classes).as_deref() == Some(cmd.as_str())
-        && !restore_user_protocol(&classes)?
-    {
-        classes.remove_tree("duty").map_err(err)?;
+    } else {
+        if protocol_command(&classes).as_deref() == Some(cmd.as_str())
+            && !restore_user_protocol(&classes)?
+        {
+            classes.remove_tree("duty").map_err(err)?;
+        }
+        let selected_prog_id = CURRENT_USER
+            .open(USER_CHOICE)
+            .ok()
+            .and_then(|key| key.get_string("ProgId").ok());
+        if selected_prog_id.as_deref() != Some(PROTOCOL_PROG_ID)
+            && class_command(&classes, PROTOCOL_PROG_ID)
+                .as_deref()
+                .is_some_and(|command| command == cmd)
+        {
+            classes.remove_tree(PROTOCOL_PROG_ID).map_err(err)?;
+        }
+        remove_capabilities()?;
     }
-    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    unsafe {
+        SHChangeNotify(
+            SHCNE_ASSOCCHANGED,
+            SHCNF_IDLIST | SHCNF_FLUSHNOWAIT,
+            None,
+            None,
+        )
+    };
     Ok(())
 }
 
@@ -337,10 +492,6 @@ pub fn apply_force(old: &Config, new: &Config) -> Result<()> {
     apply_with_force(old, new, true)
 }
 
-pub fn force_protocol() -> Result<()> {
-    registry(true, true, true)
-}
-
 fn apply_with_force(old: &Config, new: &Config, force: bool) -> Result<()> {
     let change = old.auto_start != new.auto_start;
     if change {
@@ -357,9 +508,65 @@ fn apply_with_force(old: &Config, new: &Config, force: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn force_protocol(w: &crate::MainWindow) -> Result<()> {
+    let Some((service, _, _)) = APP.get() else {
+        return Err("桌面服务尚未准备好".into());
+    };
+    let service = service.clone();
+    let weak = w.as_weak();
+    std::thread::Builder::new()
+        .name("AutoDuty protocol registration".into())
+        .spawn(move || {
+            let current = service.config();
+            let result = if current.register_protocol {
+                registry(true, true, true).map(|()| current)
+            } else {
+                service.set_config_with(
+                    ConfigPatch {
+                        register_protocol: Some(true),
+                        ..Default::default()
+                    },
+                    apply_force,
+                )
+            };
+            let conflict = protocol_conflict();
+            match result {
+                Ok(_) => {
+                    let settings_opened = conflict
+                        && open::that("ms-settings:defaultapps?registeredAppUser=AutoDuty")
+                            .or_else(|_| open::that("ms-settings:defaultapps"))
+                            .is_ok();
+                    ui(&weak, move |w| {
+                        w.set_protocol(true);
+                        w.set_protocol_conflict(conflict);
+                        w.invoke_remember_protocol();
+                        w.set_settings_saving(false);
+                        let message = if conflict && settings_opened {
+                            "duty:// 已注册。请在默认应用设置中选择 AutoDuty 接管 duty://"
+                        } else if conflict {
+                            "duty:// 已注册。请在 Windows 默认应用设置中选择 AutoDuty 接管 duty://"
+                        } else {
+                            "duty:// 已由 AutoDuty 接管"
+                        };
+                        w.set_message(message.into());
+                    });
+                }
+                Err(error) => {
+                    ui(&weak, move |w| {
+                        w.set_protocol_conflict(conflict);
+                        w.set_settings_saving(false);
+                        w.set_message(error.into());
+                    });
+                }
+            }
+        })
+        .map_err(err)?;
+    Ok(())
+}
+
 pub fn confirm_force_protocol(w: &crate::MainWindow) -> bool {
     let text = HSTRING::from(
-        "强制注册会让 duty:// 链接由 AutoDuty 打开，并覆盖当前用户的协议设置。打开 duty://send 后，AutoDuty 会按已保存的排班直接发送，不会再弹出预览确认。Windows 默认应用设置仍可能优先，请在系统设置中选择 AutoDuty。\n\n继续接管吗？",
+        "强制注册会接管当前用户的 duty:// 协议项，并将 AutoDuty 注册为可选默认应用。打开 duty://send 后，AutoDuty 会按已保存的排班直接发送，不会再弹出预览确认。若 Windows 当前仍使用其他默认应用，注册后会打开系统设置，请在那里选择 AutoDuty。\n\n继续接管吗？",
     );
     let parent = w
         .window()
@@ -816,9 +1023,29 @@ pub fn remove() {
     }
     let h = HWND(id as _);
     unsafe {
-        if TRAY_READY.swap(false, Ordering::AcqRel) {
-            let _ = Shell_NotifyIconW(NIM_DELETE, &icon(h));
-        }
+        TRAY_READY.store(false, Ordering::Release);
         let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::command_executable;
+
+    #[test]
+    fn reads_quoted_protocol_commands_with_spaces() {
+        assert_eq!(
+            command_executable(r#""C:\Program Files\AutoDuty\AutoDuty.exe" "%1""#),
+            Some(r"C:\Program Files\AutoDuty\AutoDuty.exe")
+        );
+    }
+
+    #[test]
+    fn reads_unquoted_protocol_commands() {
+        assert_eq!(
+            command_executable(r"C:\AutoDuty.exe %1"),
+            Some(r"C:\AutoDuty.exe")
+        );
+        assert_eq!(command_executable("  "), None);
     }
 }

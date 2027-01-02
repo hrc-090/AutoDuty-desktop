@@ -298,45 +298,10 @@ pub fn action(w: &MainWindow, q: &Queue, cmd: Command) {
                     return;
                 }
                 w.set_settings_saving(true);
-                q.run(|st| {
-                    let current = st.s.config();
-                    let result = if current.register_protocol {
-                        desktop::force_protocol().map(|()| current)
-                    } else {
-                        st.s.set_config_with(
-                            ConfigPatch {
-                                register_protocol: Some(true),
-                                ..Default::default()
-                            },
-                            desktop::apply_force,
-                        )
-                    };
-                    match result {
-                        Ok(_) => {
-                            let conflict = desktop::protocol_conflict();
-                            ui(&st.w, move |w| {
-                                w.set_protocol(true);
-                                w.set_protocol_conflict(conflict);
-                                w.invoke_remember_protocol();
-                                w.set_settings_saving(false);
-                                w.set_message(if conflict {
-                                    "已注册 duty://，请在 Windows 默认应用设置中确认当前处理程序"
-                                        .into()
-                                } else {
-                                    "duty:// 已由 AutoDuty 接管".into()
-                                });
-                            });
-                        }
-                        Err(error) => {
-                            ui(&st.w, move |w| {
-                                w.set_protocol_conflict(desktop::protocol_conflict());
-                                w.set_settings_saving(false);
-                            });
-                            return Err(error);
-                        }
-                    }
-                    Ok(())
-                });
+                if let Err(error) = desktop::force_protocol(w) {
+                    w.set_settings_saving(false);
+                    w.set_message(error.into());
+                }
             }
         }
         Quit => {

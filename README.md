@@ -1,6 +1,6 @@
 # ![AutoDuty](icons/icon-48.png) AutoDuty 原生桌面版
 
-AutoDuty 用 Excel 管理值日安排。可以在日历中补排一天，也可以按交接日批量排班，核对后复制消息、发送通知或导出可打印的月表。当前正式版为 [2.1.1](https://github.com/hrc-090/AutoDuty-desktop/releases/tag/v2.1.1)，开发分支为 `refactor/rust-native`。
+AutoDuty 用 Excel 管理值日安排。可以在日历中补排一天，也可以按交接日批量排班，核对后复制消息、发送通知或导出可打印的月表。当前正式版为 [2.1.2](https://github.com/hrc-090/AutoDuty-desktop/releases/tag/v2.1.2)，开发分支为 `refactor/rust-native`。
 
 ## 在 Windows x64 上使用
 
@@ -11,7 +11,7 @@ AutoDuty 用 Excel 管理值日安排。可以在日历中补排一天，也可�
 
 ## 在 Linux x86-64 上使用
 
-在 Debian 12 的图形桌面中，下载后运行 `sudo apt install ./autoduty-2.1.1-amd64.deb`，再从应用菜单打开 AutoDuty。免安装包解压后运行 `./AutoDuty/autoduty`。两种方式均需 X11 或 XWayland。同一数据目录只运行一个实例，Linux 下关闭窗口会退出。安装、依赖、数据备份、卸载和平台差异见 [Linux 使用说明](README-Linux.md)。
+在 Debian 12 的图形桌面中，下载后运行 `sudo apt install ./autoduty-2.1.2-amd64.deb`，再从应用菜单打开 AutoDuty。免安装包解压后运行 `./AutoDuty/autoduty`。两种方式均需 X11 或 XWayland。同一数据目录只运行一个实例，Linux 下关闭窗口会退出。安装、依赖、数据备份、卸载和平台差异见 [Linux 使用说明](README-Linux.md)。
 
 ## 第一次排班
 
@@ -68,7 +68,7 @@ AutoDuty 用 Excel 管理值日安排。可以在日历中补排一天，也可�
 | 开机时隐藏到托盘 | 关 | Windows 开机自启时隐藏主窗口 |
 | 关闭窗口时收起到托盘 | 开 | Windows 托盘可用时，关窗后继续运行。关闭此项后关窗即退出 |
 
-「URL 调用」默认关闭。开启后，打开 `duty://send` 或 `duty://send/` 会直接按自动日期和已保存模板发送。该操作不显示手动预览确认框，请仅在需要外部快捷方式时启用。如果 Windows 检测到 `duty://` 已由其他程序注册，设置页会显示「强制注册」按钮。确认后 AutoDuty 接管当前用户的协议项，并在关闭注册或卸载时恢复原来的用户级信息。如果 Windows 仍使用原程序打开链接，请在系统「默认应用」设置中将 `duty` 关联到 AutoDuty。托盘「立即发送」会单独询问确认，默认选中「否」。
+「URL 调用」默认关闭。开启后，打开 `duty://send` 或 `duty://send/` 会直接按自动日期和已保存模板发送。该操作不显示手动预览确认框，请仅在需要外部快捷方式时启用。如果 Windows 检测到 `duty://` 已由其他程序注册，设置页会显示「强制注册」按钮。确认后 AutoDuty 注册协议处理程序，并在关闭注册时恢复原来的用户级协议项。若 Windows 当前仍将链接交给其他程序，系统会打开默认应用设置，请选择 AutoDuty 处理 `duty://`。托盘「立即发送」会单独询问确认，默认选中「否」。
 
 ## 应用图标
 

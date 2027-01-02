@@ -1,4 +1,4 @@
-# AutoDuty 2.1.1 · Linux x86-64
+# AutoDuty 2.1.2 · Linux x86-64
 
 适用于带 X11 图形桌面的 64 位 x86 电脑。在 Debian 12 amd64 上验证。Wayland 桌面需要启用 XWayland，本构建没有原生 Wayland 后端。ARM64 和 Alpine 等 musl 环境不适用。
 
@@ -7,17 +7,17 @@
 在下载目录打开终端，运行以下命令。安装后可以从应用菜单打开 AutoDuty，也可以用普通用户运行 `autoduty`。
 
 ```sh
-sudo apt install ./autoduty-2.1.1-amd64.deb
+sudo apt install ./autoduty-2.1.2-amd64.deb
 ```
 
-卸载可用 `sudo apt remove autoduty`，用户数据会保留。安装 2.1.1 时，包管理器会将已安装的 2.1.0 正式版升级到此修复版。
+卸载可用 `sudo apt remove autoduty`，用户数据会保留。安装 2.1.2 时，包管理器会升级已安装的 AutoDuty 版本。
 
 ## 免安装版
 
 在有写入权限的空目录里解压。免安装版同样需要系统运行库。
 
 ```sh
-tar -xzf AutoDuty-2.1.1-linux-x86_64.tar.gz
+tar -xzf AutoDuty-2.1.2-linux-x86_64.tar.gz
 cd AutoDuty
 ./autoduty
 ```

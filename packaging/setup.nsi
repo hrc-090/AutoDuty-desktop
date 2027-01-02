@@ -6,7 +6,7 @@ Unicode true
 ${Using:StrFunc} StrStr
 
 !ifndef VERSION
- !define VERSION "2.1.1"
+ !define VERSION "2.1.2"
 !endif
 !define UNINSTALL_ROOT "Software\Microsoft\Windows\CurrentVersion\Uninstall"
 !define NATIVE_KEY "${UNINSTALL_ROOT}\AutoDutyNative"
@@ -438,7 +438,7 @@ Function un.RestoreProtocol
  restore_open_command:
  ReadRegStr $0 HKCU "${PROTOCOL_KEY}\shell\open\command" ""
  check_protocol_owner:
- StrCmp $0 '"$INSTDIR\AutoDuty.exe" "%1"' 0 done
+ StrCmp $0 '"$INSTDIR\AutoDuty.exe" "%1"' 0 cleanup_app_registration
  ReadRegDWORD $0 HKCU "${PROTOCOL_BACKUP}" "Active"
  ${If} $0 == 1
   ReadRegDWORD $0 HKCU "${PROTOCOL_BACKUP}" "HadUserKey"
@@ -467,8 +467,17 @@ Function un.RestoreProtocol
  ${Else}
   DeleteRegKey HKCU "${PROTOCOL_KEY}"
  ${EndIf}
- System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
- done:
+ cleanup_app_registration:
+ ReadRegStr $0 HKCU "Software\Classes\AutoDuty.URL\shell\open\command" ""
+ StrCmp $0 '"$INSTDIR\AutoDuty.exe" "%1"' 0 cleanup_capabilities
+ DeleteRegKey HKCU "Software\Classes\AutoDuty.URL"
+ cleanup_capabilities:
+ ReadRegStr $0 HKCU "Software\RegisteredApplications" "AutoDuty"
+ StrCmp $0 "Software\AutoDuty\Capabilities" 0 cleanup_notify
+ DeleteRegValue HKCU "Software\RegisteredApplications" "AutoDuty"
+ DeleteRegKey HKCU "Software\AutoDuty\Capabilities"
+ cleanup_notify:
+ System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x3000, p 0, p 0)'
  SetRegView 32
 FunctionEnd
 
