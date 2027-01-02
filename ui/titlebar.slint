@@ -4,6 +4,7 @@ component CaptionButton inherits Rectangle {
     in property <string> label;
     in property <string> symbol;
     in property <bool> danger;
+    in property <color> ink;
     callback activated;
     width: 46px;
     height: 36px;
@@ -13,10 +14,10 @@ component CaptionButton inherits Rectangle {
     forward-focus: keys;
     background: mouse.has-hover
         ? (danger ? (mouse.pressed ? #962d30 : #c4383c)
-                  : (mouse.pressed ? Style.line : Style.ink.transparentize(0.92)))
+                  : ink.transparentize(mouse.pressed ? 0.84 : 0.92))
         : transparent;
     border-width: keys.has-focus ? 2px : 0px;
-    border-color: Style.accent;
+    border-color: ink;
     animate background { duration: 80ms; }
 
     Path {
@@ -26,7 +27,7 @@ component CaptionButton inherits Rectangle {
         viewbox-height: 16;
         commands: root.symbol;
         fill: transparent;
-        stroke: root.danger && mouse.has-hover ? #ffffff : Style.ink;
+        stroke: root.danger && mouse.has-hover ? #ffffff : root.ink;
         stroke-width: 1.25px;
     }
     mouse := TouchArea { clicked => { root.activated(); } }
@@ -63,6 +64,8 @@ component CaptionButton inherits Rectangle {
 
 export component TitleBar inherits Rectangle {
     in property <bool> is-maximized;
+    in property <bool> over-dialog;
+    private property <color> ink: over-dialog ? Style.rail-text : Style.ink;
     callback minimize;
     callback toggle-maximize;
     callback request-close;
@@ -78,17 +81,20 @@ export component TitleBar inherits Rectangle {
         width: self.preferred-width;
         height: 36px;
         CaptionButton {
+            ink: root.ink;
             label: "最小化";
             symbol: "M 2.5 8.5 H 13.5";
             activated => { root.minimize(); }
         }
         CaptionButton {
+            ink: root.ink;
             label: root.is-maximized ? "还原" : "最大化";
             symbol: root.is-maximized ? "M 5 5 V 2.5 H 13.5 V 11 H 11 M 2.5 5 H 11 V 13.5 H 2.5 Z"
                                       : "M 3 3 H 13 V 13 H 3 Z";
             activated => { root.toggle-maximize(); }
         }
         CaptionButton {
+            ink: root.ink;
             label: "关闭";
             symbol: "M 3 3 L 13 13 M 13 3 L 3 13";
             danger: true;

@@ -366,17 +366,35 @@ export component MainWindow inherits Window {
             }
         }
     }
+    dialog := Confirmation {
+        // Modal content must never constrain the size of the main window.
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        visible: root.confirm != Command.idle;
+        command: root.confirm;
+        question: root.question;
+        target: root.confirmed-date;
+        recipient: root.confirmed-recipient;
+        open-backups => { root.action(Command.open-backups); }
+        dismiss => { root.confirm = Command.idle; }
+        accept-command => { root.action(root.confirm); root.confirm = Command.idle; }
+    }
     if root.custom-caption: TitleBar {
         x: 0px;
         y: 0px;
         width: root.width;
-        height: root.height < 650px ? 68px : 80px;
+        // Keep window controls available above the dimmed content without
+        // intercepting clicks on the confirmation panel at minimum height.
+        height: root.confirm != Command.idle ? 35px : root.height < 650px ? 68px : 80px;
+        over-dialog: root.confirm != Command.idle;
         is-maximized: root.maximized;
         minimize => { root.minimized = true; }
         toggle-maximize => { root.maximized = !root.maximized; }
         request-close => { root.close(); }
     }
-    if root.message != "": Rectangle {
+    if root.message != "" && root.confirm == Command.idle: Rectangle {
         width: min(root.custom-caption ? root.width - 452px : root.width, 580px, note.preferred-width + 78px);
         height: max(42px, note.preferred-height + 14px);
         x: root.width - self.width - (root.custom-caption ? 152px : 18px);
@@ -403,21 +421,6 @@ export component MainWindow inherits Window {
         triggered => { root.message = ""; }
     }
     changed message => { if root.message != "" { feedback.restart(); } }
-    dialog := Confirmation {
-        // Modal content must never constrain the size of the main window.
-        x: 0px;
-        y: root.custom-caption ? 36px : 0px;
-        width: root.width;
-        height: root.height - self.y;
-        visible: root.confirm != Command.idle;
-        command: root.confirm;
-        question: root.question;
-        target: root.confirmed-date;
-        recipient: root.confirmed-recipient;
-        open-backups => { root.action(Command.open-backups); }
-        dismiss => { root.confirm = Command.idle; }
-        accept-command => { root.action(root.confirm); root.confirm = Command.idle; }
-    }
     if HoverTip.label != "" && root.confirm == Command.idle: Rectangle {
         width: tip.preferred-width + 18px;
         height: 28px;
