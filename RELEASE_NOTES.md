@@ -15,7 +15,7 @@ AutoDuty 2.1.1 修复版支持 Windows x64 和 Linux x86-64。新版界面使用
 
 | 平台 | 文件 | 使用方式 |
 | --- | --- | --- |
-| Windows x64 | [AutoDuty-Setup-x64.exe](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.1/AutoDuty-Setup-x64.exe) | 运行安装程序，安装到当前用户目录 |
+| Windows x64 | [AutoDuty-Setup-x64.exe](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.1/AutoDuty-Setup-x64.exe) | 运行安装程序，可自选安装目录 |
 | Windows x64 免安装 | [AutoDuty-Portable-x64.zip](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.1/AutoDuty-Portable-x64.zip) | 完整解压后运行 `AutoDuty.exe` |
 | Debian 12 amd64 | [autoduty-2.1.1-amd64.deb](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.1/autoduty-2.1.1-amd64.deb) | 在下载目录运行 `sudo apt install ./autoduty-2.1.1-amd64.deb` |
 | Linux x86-64 免安装 | [AutoDuty-2.1.1-linux-x86_64.tar.gz](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.1/AutoDuty-2.1.1-linux-x86_64.tar.gz) | 解压后运行 `./AutoDuty/autoduty` |

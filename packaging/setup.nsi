@@ -330,14 +330,29 @@ Function EnsureAutoDutyClosed
  scan:
  IntPtrOp $5 $3 + ${PROCESS_NAME_OFFSET}
  System::Call '*$5(&w260 .r6)'
- StrCmp $6 "AutoDuty.exe" matching_process
+ StrCmp $6 "AutoDuty.exe" candidate_process
  StrCmp $6 "autoduty.exe" 0 next_process
- matching_process:
+ candidate_process:
  IntPtrOp $5 $3 + 8
  System::Call '*$5(i .r0)'
  System::Call 'kernel32::ProcessIdToSessionId(i r0, *i .r5) i.r4'
  StrCmp $4 0 next_process
  StrCmp $5 $1 0 next_process
+ ; A process can exit after the snapshot was taken. Verify the matched PID
+ ; still has a live kernel process object before blocking installation.
+ System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i r0) p.r7'
+ StrCmp $7 0 process_open_failed
+ System::Call 'kernel32::WaitForSingleObject(p r7, i 0) i.r8'
+ System::Call 'kernel32::CloseHandle(p r7)'
+ StrCmp $8 0 next_process
+ StrCmp $8 258 process_is_running
+ Goto check_failed
+ process_open_failed:
+ System::Call 'kernel32::GetLastError() i.r8'
+ StrCmp $8 5 process_is_running
+ StrCmp $8 87 next_process
+ Goto check_failed
+ process_is_running:
  System::Free $3
  System::Call 'kernel32::CloseHandle(p r2)'
  StrCpy $0 "AutoDuty 仍在运行。请保存编辑，再从任务栏右下角的托盘菜单选择「退出」。退出后，点击「重试」继续安装。"
