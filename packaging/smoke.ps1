@@ -94,13 +94,27 @@ try {
     }
     Write-Host 'Silent installation correctly preserved an unregistered target.'
 
-    $remaining = @(Get-Process -Name AutoDuty -ErrorAction SilentlyContinue)
-    Write-Host "AutoDuty processes before custom install = $($remaining.Count)"
-    if ($remaining.Count -gt 0) {
-        Write-Host "Remaining AutoDuty PIDs = $(($remaining.Id -join ', '))"
+    $installCode = 2
+    for ($attempt = 1; $attempt -le 6 -and $installCode -eq 2; $attempt++) {
+        $remaining = @(Get-Process -Name AutoDuty -ErrorAction SilentlyContinue)
+        Write-Host "Custom-install attempt $attempt starts with $($remaining.Count) AutoDuty process(es)."
+        if ($remaining.Count -gt 0) {
+            $processDetails = ($remaining | ForEach-Object { '{0} session={1} path={2}' -f $_.Id, $_.SessionId, $_.Path }) -join '; '
+            Write-Host "Remaining AutoDuty processes: $processDetails"
+        }
+        $installCheck = Start-Process $installer -ArgumentList $installArguments -Wait -PassThru
+        $installCode = $installCheck.ExitCode
+        if ($installCode -eq 2) {
+            $remaining = @(Get-Process -Name AutoDuty -ErrorAction SilentlyContinue)
+            Write-Host "Installer reported a running process. Immediate process query returned $($remaining.Count)."
+            if ($remaining.Count -gt 0) {
+                $processDetails = ($remaining | ForEach-Object { '{0} session={1} path={2}' -f $_.Id, $_.SessionId, $_.Path }) -join '; '
+                Write-Host "Remaining AutoDuty processes: $processDetails"
+            }
+            if ($attempt -lt 6) { Start-Sleep -Milliseconds 500 }
+        }
     }
-    $installCheck = Start-Process $installer -ArgumentList $installArguments -Wait -PassThru
-    if ($installCheck.ExitCode -ne 0) { throw "Custom-directory install failed with exit code $($installCheck.ExitCode)" }
+    if ($installCode -ne 0) { throw "Custom-directory install failed with exit code $installCode after retrying once the old process had exited" }
     $installedExe = Join-Path $installDir 'AutoDuty.exe'
     if (!(Test-Path $installedExe)) { throw 'Custom installation directory was not used' }
     $installed = Start-Process $installedExe -ArgumentList '--software' -PassThru
