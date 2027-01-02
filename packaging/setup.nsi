@@ -467,6 +467,14 @@ Function un.RestoreProtocol
  SetRegView 32
 FunctionEnd
 
+!macro ReportInstallWriteError CODE
+ MessageBox MB_ICONSTOP "无法写入安装目录。请退出正在运行的 AutoDuty，确认有目录写入权限后重试。" /SD IDOK
+ ${If} ${Silent}
+  SetErrorLevel ${CODE}
+ ${EndIf}
+ Abort
+!macroend
+
 Section
  Call ConfirmInstallDirectory
  Call EnsureAutoDutyClosed
@@ -483,18 +491,26 @@ Section
    Abort
   ${EndIf}
  ${EndIf}
+ ClearErrors
  SetOutPath "$INSTDIR"
+ ${If} ${Errors}
+  !insertmacro ReportInstallWriteError 12
+ ${EndIf}
  ClearErrors
  SetOverwrite on
  File "..\release\AutoDuty.exe"
+ ${If} ${Errors}
+  !insertmacro ReportInstallWriteError 13
+ ${EndIf}
+ ClearErrors
  File "..\release\NOTICE.txt"
+ ${If} ${Errors}
+  !insertmacro ReportInstallWriteError 14
+ ${EndIf}
+ ClearErrors
  WriteUninstaller "$INSTDIR\Uninstall.exe"
  ${If} ${Errors}
-  MessageBox MB_ICONSTOP "无法写入安装目录。请退出正在运行的 AutoDuty，确认有目录写入权限后重试。" /SD IDOK
-  ${If} ${Silent}
-   SetErrorLevel 10
-  ${EndIf}
-  Abort
+  !insertmacro ReportInstallWriteError 15
  ${EndIf}
  ReadRegStr $0 HKCU "${NATIVE_KEY}" "DisplayIcon"
  StrCmp $0 "$INSTDIR\AutoDuty.exe" 0 +3

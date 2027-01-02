@@ -123,7 +123,14 @@ try {
             if ($attempt -lt 6) { Start-Sleep -Milliseconds 500 }
         }
     }
-    if ($installCode -ne 0) { throw "Custom-directory install failed with exit code $installCode after retrying once the old process had exited" }
+    if ($installCode -ne 0) {
+        $targetState = if (Test-Path $installDir -PathType Container) {
+            $entries = @(Get-ChildItem -Force -Path $installDir | ForEach-Object Name)
+            if ($entries.Count) { $entries -join ', ' } else { '<empty directory>' }
+        } else { '<directory missing>' }
+        Write-Host "Custom install target after failure: $installDir ($targetState)."
+        throw "Custom-directory install failed with exit code $installCode after retrying once the old process had exited"
+    }
     $installedExe = Join-Path $installDir 'AutoDuty.exe'
     if (!(Test-Path $installedExe)) { throw 'Custom installation directory was not used' }
     $installed = Start-Process $installedExe -ArgumentList '--software' -PassThru
