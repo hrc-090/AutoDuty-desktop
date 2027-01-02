@@ -351,7 +351,7 @@ Function EnsureAutoDutyClosed
  System::Call 'kernel32::GetLastError() i.r8'
  StrCmp $8 5 process_is_running
  StrCmp $8 87 next_process
- Goto check_failed
+ Goto process_check_failed
  process_is_running:
  System::Free $3
  System::Call 'kernel32::CloseHandle(p r2)'
@@ -366,6 +366,10 @@ Function EnsureAutoDutyClosed
  System::Free $3
  System::Call 'kernel32::CloseHandle(p r2)'
  Goto done ; Process32NextW returned false at the end of this snapshot.
+ process_check_failed:
+ System::Free $3
+ System::Call 'kernel32::CloseHandle(p r2)'
+ Goto check_failed
  first_failed:
  System::Free $3
  System::Call 'kernel32::CloseHandle(p r2)'
