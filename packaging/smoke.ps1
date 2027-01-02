@@ -24,6 +24,7 @@ try {
     $env:APPDATA = $root
     $env:AUTODUTY_INSTALLER_TRACE_PID = '1'
     $env:AUTODUTY_INSTALLER_TRACE_PATH = Join-Path $root 'installer-trace.txt'
+    Write-Host "Installer trace path = $env:AUTODUTY_INSTALLER_TRACE_PATH"
     $app = Start-Process $exe -ArgumentList '--software' -PassThru
     $deadline = (Get-Date).AddSeconds(35)
     do {
