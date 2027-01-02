@@ -77,6 +77,9 @@ fn receiver(
                 Err(e) => panic!("loopback accept: {e}"),
             }
         };
+        // A Windows socket can inherit the listener's nonblocking mode. The
+        // test waits for the whole request using a blocking, timed reader.
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(8)))
             .unwrap();

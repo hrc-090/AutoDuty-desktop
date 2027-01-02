@@ -21,9 +21,41 @@ public static class AutoDutySmoke {
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    public static bool ExitFromTray(int processId) {
+        IntPtr hwnd = IntPtr.Zero;
+        while ((hwnd = FindWindowEx(IntPtr.Zero, hwnd, "AutoDuty.Native.Tray", null)) != IntPtr.Zero) {
+            GetWindowThreadProcessId(hwnd, out uint owner);
+            if (owner == processId) {
+                // The same WM_COMMAND and menu ID that TrackPopupMenu posts on Exit.
+                return PostMessage(hwnd, 0x0111, (IntPtr)3, IntPtr.Zero);
+            }
+        }
+        return false;
+    }
 }
 '@
 }
+function Test-AutoDutyTrayExit {
+    param([Parameter(Mandatory)][System.Diagnostics.Process]$Application)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    if (![AutoDutySmoke]::ExitFromTray($Application.Id)) {
+        throw "No tray command receiver for PID $($Application.Id)"
+    }
+    if (!$Application.WaitForExit(3500) -or $Application.ExitCode -ne 0) {
+        throw "Tray exit failed for PID $($Application.Id)"
+    }
+    $lock = [IO.File]::Open((Join-Path $profileDir 'native.lock'), 'Open', 'ReadWrite', 'None')
+    $lock.Dispose()
+    Write-Host "Tray exit and profile lock release passed in $($timer.ElapsedMilliseconds) ms."
+}
+
 $root = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
 $exe = (Resolve-Path 'release/AutoDuty.exe').Path
 $installer = (Resolve-Path 'release/AutoDuty-Setup-x64.exe').Path
@@ -78,28 +110,8 @@ try {
     }
     Write-Host "Installer correctly stopped before replacing running AutoDuty PID $($app.Id)."
 
-    $app.Kill($true)
-    $app.WaitForExit()
+    Test-AutoDutyTrayExit $app
     $app = $null
-    $deadline = (Get-Date).AddSeconds(5)
-    do {
-        $remaining = @(Get-Process -Name AutoDuty -ErrorAction SilentlyContinue)
-        if ($remaining.Count -eq 0) { break }
-        Start-Sleep -Milliseconds 100
-    } while ((Get-Date) -lt $deadline)
-    if ($remaining.Count -gt 0) {
-        $pids = ($remaining.Id -join ', ')
-        foreach ($process in $remaining) { $process.Kill($true) }
-        $deadline = (Get-Date).AddSeconds(5)
-        do {
-            Start-Sleep -Milliseconds 100
-            $remaining = @(Get-Process -Name AutoDuty -ErrorAction SilentlyContinue)
-        } while ($remaining.Count -gt 0 -and (Get-Date) -lt $deadline)
-        if ($remaining.Count -gt 0) {
-            throw "AutoDuty test process tree could not be cleared (initial PIDs $pids)"
-        }
-        Write-Host "Cleared leftover AutoDuty test process tree (PIDs $pids)."
-    }
 
     $unregisteredDir = Join-Path $root 'Existing AutoDuty Copy'
     New-Item -ItemType Directory -Path $unregisteredDir | Out-Null
@@ -161,6 +173,16 @@ try {
         if ((Get-Date) -gt $deadline) { throw 'Installed application window did not appear' }
     } until ($installed.MainWindowTitle -eq 'AutoDuty' -and $installed.Responding)
     Write-Host 'Custom-directory installation and installed launch passed.'
+    if (!$installed.CloseMainWindow()) { throw 'Failed to request close to tray' }
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        Start-Sleep -Milliseconds 80
+        $installed.Refresh()
+        if ($installed.HasExited) { throw 'Closing the window unexpectedly exited the app' }
+        if ((Get-Date) -gt $deadline) { throw 'Installed window did not hide to tray' }
+    } until ($installed.MainWindowHandle -eq [IntPtr]::Zero)
+    Test-AutoDutyTrayExit $installed
+    if (Test-Path (Join-Path $profileDir 'history.json')) { throw 'Exit unexpectedly sent a notification' }
 } finally {
     $env:APPDATA = $oldAppData
     $env:AUTODUTY_INSTALLER_TRACE_PID = $oldProcessTrace

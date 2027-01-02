@@ -50,6 +50,10 @@ type Job = Box<dyn FnOnce(&mut State) -> Result<()> + Send>;
 struct Queue(mpsc::Sender<Option<Job>>);
 impl Queue {
     fn run(&self, f: impl FnOnce(&mut State) -> Result<()> + Send + 'static) {
+        #[cfg(windows)]
+        if desktop::exiting() {
+            return;
+        }
         let _ = self.0.send(Some(Box::new(f)));
     }
 }
@@ -104,6 +108,9 @@ fn start() -> Result<()> {
     let weak = window.as_weak();
     let (tx, rx) = mpsc::channel::<Option<Job>>();
     let q = Queue(tx);
+    #[cfg(windows)]
+    desktop::bind_exit(q.clone());
+    #[cfg(not(windows))]
     let shutdown = q.clone();
     let jobs = q.clone();
     let w = weak.clone();
@@ -136,7 +143,7 @@ fn start() -> Result<()> {
         }
         #[cfg(windows)]
         if !desktop::tray_ready() || !w.upgrade().is_some_and(|win| win.get_minimize_on_close()) {
-            let _ = slint::quit_event_loop();
+            desktop::request_exit();
         }
         slint::CloseRequestResponse::HideWindow
     });
@@ -234,23 +241,36 @@ fn start() -> Result<()> {
             message(&w, e.clone());
             let _ = slint::quit_event_loop();
         }
+        #[cfg(windows)]
+        let saved = result.is_ok();
         let _ = tx.send(result);
+        #[cfg(windows)]
+        if saved && desktop::exiting() {
+            desktop::finish_exit();
+        }
     });
     #[cfg(not(windows))]
     window.show().map_err(err)?;
     #[cfg(windows)]
-    slint::run_event_loop_until_quit().map_err(err)?;
+    let event_loop = slint::run_event_loop_until_quit();
     #[cfg(not(windows))]
     slint::run_event_loop().map_err(err)?;
+    // A failed or externally stopped event loop must also drain queued edits
+    // before the profile lock is released.
     #[cfg(windows)]
-    desktop::remove();
-    // Even a tray exit can race with a queued edit. Wait for its save before
-    // releasing the profile lock or tearing down the runtime.
-    // Window callbacks can retain queue senders after Slint stops dispatching.
-    // An explicit end marker drains the queue even if the window stays alive.
+    desktop::request_exit();
+    #[cfg(not(windows))]
     let _ = shutdown.0.send(None);
     let result = rx.recv().map_err(|_| "后台线程异常退出")?;
     drop(window);
+    #[cfg(windows)]
+    {
+        // Workbook and configuration writes have finished. Network requests
+        // must not hold the profile open for their full 12–15 second timeout.
+        runtime.shutdown_timeout(Duration::from_millis(750));
+        event_loop.map_err(err)?;
+    }
+    #[cfg(not(windows))]
     runtime.shutdown_timeout(Duration::from_secs(16));
     result
 }

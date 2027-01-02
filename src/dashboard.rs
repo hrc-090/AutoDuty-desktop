@@ -298,13 +298,33 @@ pub fn action(w: &MainWindow, q: &Queue, cmd: Command) {
                     return;
                 }
                 w.set_settings_saving(true);
-                if let Err(error) = desktop::force_protocol(w) {
-                    w.set_settings_saving(false);
-                    w.set_message(error.into());
-                }
+                // Run off the UI thread, on the queue drained by shutdown.
+                q.run(|st| {
+                    let result = desktop::force_protocol(&st.s);
+                    let conflict = desktop::protocol_conflict();
+                    ui(&st.w, move |w| {
+                        w.set_settings_saving(false);
+                        w.set_protocol_conflict(conflict);
+                        if let Err(error) = result {
+                            w.set_message(error.into());
+                            return;
+                        }
+                        w.set_protocol(true);
+                        w.invoke_remember_protocol();
+                        w.set_message(if conflict {
+                            "已覆盖 duty:// 注册。Windows 仍指定了其他默认应用，请在系统设置中选择 AutoDuty。".into()
+                        } else {
+                            "已覆盖 duty:// 注册，链接将由当前 AutoDuty 打开".into()
+                        });
+                    });
+                    Ok(())
+                });
             }
         }
         Quit => {
+            #[cfg(windows)]
+            desktop::request_exit();
+            #[cfg(not(windows))]
             let _ = slint::quit_event_loop();
         }
         Preview => {

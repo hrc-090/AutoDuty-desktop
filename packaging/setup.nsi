@@ -6,7 +6,7 @@ Unicode true
 ${Using:StrFunc} StrStr
 
 !ifndef VERSION
- !define VERSION "2.1.2"
+ !define VERSION "2.1.3"
 !endif
 !define UNINSTALL_ROOT "Software\Microsoft\Windows\CurrentVersion\Uninstall"
 !define NATIVE_KEY "${UNINSTALL_ROOT}\AutoDutyNative"
@@ -431,6 +431,7 @@ FunctionEnd
 
 Function un.RestoreProtocol
  SetRegView 64
+ StrCpy $3 0
  ReadRegStr $1 HKCU "${PROTOCOL_KEY}\shell" ""
  StrCmp $1 "" restore_open_command
  ReadRegStr $0 HKCU "${PROTOCOL_KEY}\shell\$1\command" ""
@@ -448,34 +449,50 @@ Function un.RestoreProtocol
    !insertmacro RestoreProtocolValue "UrlProtocol" "${PROTOCOL_KEY}" "URL Protocol"
    !insertmacro RestoreProtocolValue "Command" "${PROTOCOL_KEY}\shell\open\command" ""
    !insertmacro RestoreProtocolValue "DelegateExecute" "${PROTOCOL_KEY}\shell\open\command" "DelegateExecute"
+   ; Older releases did not touch this value.
+   ClearErrors
+   ReadRegDWORD $0 HKCU "${PROTOCOL_BACKUP}" "ExplorerCommandHandlerPresent"
+   IfErrors skip_explorer_handler
+   !insertmacro RestoreProtocolValue "ExplorerCommandHandler" "${PROTOCOL_KEY}\shell\open" "ExplorerCommandHandler"
+   skip_explorer_handler:
    ReadRegDWORD $0 HKCU "${PROTOCOL_BACKUP}" "HadCommandKey"
    ${If} $0 != 1
-    DeleteRegKey HKCU "${PROTOCOL_KEY}\shell\open\command"
+    DeleteRegKey /ifempty HKCU "${PROTOCOL_KEY}\shell\open\command"
    ${EndIf}
    ReadRegDWORD $0 HKCU "${PROTOCOL_BACKUP}" "HadOpenKey"
    ${If} $0 != 1
-    DeleteRegKey HKCU "${PROTOCOL_KEY}\shell\open"
+    DeleteRegKey /ifempty HKCU "${PROTOCOL_KEY}\shell\open"
    ${EndIf}
    ReadRegDWORD $0 HKCU "${PROTOCOL_BACKUP}" "HadShellKey"
    ${If} $0 != 1
-    DeleteRegKey HKCU "${PROTOCOL_KEY}\shell"
+    DeleteRegKey /ifempty HKCU "${PROTOCOL_KEY}\shell"
    ${EndIf}
   ${Else}
    DeleteRegKey HKCU "${PROTOCOL_KEY}"
   ${EndIf}
-  DeleteRegKey HKCU "${PROTOCOL_BACKUP}"
+  StrCpy $3 1
  ${Else}
   DeleteRegKey HKCU "${PROTOCOL_KEY}"
  ${EndIf}
  cleanup_app_registration:
  ReadRegStr $0 HKCU "Software\Classes\AutoDuty.URL\shell\open\command" ""
- StrCmp $0 '"$INSTDIR\AutoDuty.exe" "%1"' 0 cleanup_capabilities
+ ; A portable copy may already own the application declaration.
+ StrCmp $0 '"$INSTDIR\AutoDuty.exe" "%1"' 0 cleanup_backup
  DeleteRegKey HKCU "Software\Classes\AutoDuty.URL"
- cleanup_capabilities:
  ReadRegStr $0 HKCU "Software\RegisteredApplications" "AutoDuty"
- StrCmp $0 "Software\AutoDuty\Capabilities" 0 cleanup_notify
- DeleteRegValue HKCU "Software\RegisteredApplications" "AutoDuty"
+ StrCmp $0 "Software\AutoDuty\Capabilities" 0 cleanup_backup
  DeleteRegKey HKCU "Software\AutoDuty\Capabilities"
+ ReadRegDWORD $0 HKCU "${PROTOCOL_BACKUP}" "RegisteredAppPresent"
+ StrCmp $0 1 0 forget_registered_app
+ ReadRegStr $0 HKCU "${PROTOCOL_BACKUP}" "RegisteredApp"
+ StrCmp $0 "Software\AutoDuty\Capabilities" forget_registered_app
+ !insertmacro RestoreProtocolValue "RegisteredApp" "Software\RegisteredApplications" "AutoDuty"
+ Goto cleanup_backup
+ forget_registered_app:
+ DeleteRegValue HKCU "Software\RegisteredApplications" "AutoDuty"
+ cleanup_backup:
+ StrCmp $3 1 0 cleanup_notify
+ DeleteRegKey HKCU "${PROTOCOL_BACKUP}"
  cleanup_notify:
  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x3000, p 0, p 0)'
  SetRegView 32

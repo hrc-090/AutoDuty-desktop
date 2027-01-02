@@ -19,19 +19,25 @@ use windows::{
     },
     core::{HSTRING, PCWSTR, PWSTR, w},
 };
-use windows_registry::{CLASSES_ROOT, CURRENT_USER, Key, Type};
+use windows_registry::CURRENT_USER;
 
+mod protocol;
+pub use protocol::protocol_conflict;
+
+mod shutdown;
+pub use shutdown::{bind_exit, exiting, finish_exit, request_exit};
+
+static TRAY_THREAD: OnceLock<std::thread::JoinHandle<()>> = OnceLock::new();
 static HANDLE_ID: AtomicIsize = AtomicIsize::new(0);
+static SEND_ENABLED: AtomicBool = AtomicBool::new(false);
 static TRAY_READY: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static APP: OnceLock<(Arc<Service>, Ui, tokio::runtime::Handle)> = OnceLock::new();
+const MENU_OPEN: usize = 1;
+const MENU_SEND: usize = 2;
+const MENU_EXIT: usize = 3;
 const EVENT: u32 = WM_APP + 8;
 const LAUNCH: u32 = WM_APP + 9;
-const APP_REGISTRY_NAME: &str = "AutoDuty";
-const APP_CAPABILITIES: &str = r"Software\AutoDuty\Capabilities";
-const PROTOCOL_PROG_ID: &str = "AutoDuty.URL";
-const USER_CHOICE: &str =
-    r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\duty\UserChoice";
 // The lock belongs to one data directory. Direct launches to that same
 // profile even when an isolated test or another profile is also running.
 fn window_name(dir: &Path) -> HSTRING {
@@ -78,379 +84,19 @@ pub fn instance(dir: &Path) -> Result<Option<File>> {
         Err(e) => Err(err(e)),
     }
 }
-const PROTOCOL_BACKUP: &str = r"Software\AutoDuty\ProtocolBackup";
 
-fn class_command(root: &Key, prog_id: &str) -> Option<String> {
-    let class = root.open(prog_id).ok()?;
-    let shell = class.open("shell").ok();
-    let verb = shell
-        .as_ref()
-        .and_then(|key| key.get_string("").ok())
-        .filter(|verb| !verb.is_empty())
-        .unwrap_or_else(|| "open".into());
-    class
-        .open(format!(r"shell\{verb}\command"))
-        .and_then(|key| key.get_string(""))
-        .ok()
-}
-
-fn protocol_command(root: &Key) -> Option<String> {
-    class_command(root, "duty")
-}
-
-fn command_executable(command: &str) -> Option<&str> {
-    let command = command.trim_start();
-    if let Some(quoted) = command.strip_prefix('"') {
-        return quoted.split_once('"').map(|(path, _)| path);
-    }
-    command.split_whitespace().next()
-}
-
-fn same_executable(left: &str, right: &str) -> bool {
-    left.trim_matches('"')
-        .replace('/', "\\")
-        .eq_ignore_ascii_case(&right.trim_matches('"').replace('/', "\\"))
-}
-
-pub fn protocol_conflict() -> bool {
-    let Ok(exe) = std::env::current_exe() else {
-        return false;
-    };
-    let command = match CURRENT_USER.open(USER_CHOICE) {
-        Ok(choice) => choice
-            .get_string("ProgId")
-            .ok()
-            .and_then(|prog_id| class_command(CLASSES_ROOT, &prog_id)),
-        Err(_) => protocol_command(CLASSES_ROOT),
-    };
-    match command {
-        Some(command) => command_executable(&command)
-            .is_none_or(|handler| !same_executable(handler, &exe.to_string_lossy())),
-        None => CLASSES_ROOT.open("duty").is_ok(),
-    }
-}
-
-fn register_capabilities(exe: &Path) -> Result<()> {
-    if registered_application_path()?.is_some_and(|path| path != APP_CAPABILITIES) {
-        return Err("AutoDuty 的默认应用名称已被其他程序占用".into());
-    }
-    let capabilities = CURRENT_USER.create(APP_CAPABILITIES).map_err(err)?;
-    capabilities
-        .set_string("ApplicationName", APP_REGISTRY_NAME)
-        .map_err(err)?;
-    capabilities
-        .set_string(
-            "ApplicationDescription",
-            "AutoDuty 值日安排与 duty:// 链接处理程序",
-        )
-        .map_err(err)?;
-    capabilities
-        .set_string("ApplicationIcon", format!("{},0", exe.display()))
-        .map_err(err)?;
-    capabilities
-        .create("URLAssociations")
-        .and_then(|associations| associations.set_string("duty", PROTOCOL_PROG_ID))
-        .map_err(err)?;
-    CURRENT_USER
-        .create(r"Software\RegisteredApplications")
-        .and_then(|applications| applications.set_string(APP_REGISTRY_NAME, APP_CAPABILITIES))
-        .map_err(err)
-}
-
-fn register_protocol_classes(classes: &Key, exe: &Path) -> Result<()> {
-    let cmd = format!("\"{}\" \"%1\"", exe.display());
-    if classes.open(PROTOCOL_PROG_ID).is_ok()
-        && class_command(classes, PROTOCOL_PROG_ID).as_deref() != Some(cmd.as_str())
-    {
-        return Err("AutoDuty 的协议处理程序标识已被其他程序占用".into());
-    }
-    let app = classes.create(PROTOCOL_PROG_ID).map_err(err)?;
-    app.set_string("", "URL:AutoDuty").map_err(err)?;
-    app.set_string("URL Protocol", "").map_err(err)?;
-    app.create("shell")
-        .and_then(|shell| shell.set_string("", "open"))
-        .map_err(err)?;
-    app.create(r"shell\open\command")
-        .and_then(|command| command.set_string("", &cmd))
-        .map_err(err)?;
-    if let Ok(command) = app.open(r"shell\open\command") {
-        let _ = command.remove_value("DelegateExecute");
-    }
-
-    let scheme = classes.create("duty").map_err(err)?;
-    scheme.set_string("", "URL:AutoDuty").map_err(err)?;
-    scheme.set_string("URL Protocol", "").map_err(err)?;
-    scheme
-        .create("shell")
-        .and_then(|shell| shell.set_string("", "open"))
-        .map_err(err)?;
-    scheme
-        .create(r"shell\open\command")
-        .and_then(|command| command.set_string("", cmd))
-        .map_err(err)?;
-    if let Ok(command) = scheme.open(r"shell\open\command") {
-        let _ = command.remove_value("DelegateExecute");
-    }
-    Ok(())
-}
-
-fn remove_capabilities() -> Result<()> {
-    let registered_path = registered_application_path()?;
-    if registered_path
-        .as_deref()
-        .is_some_and(|path| path != APP_CAPABILITIES)
-    {
-        return Ok(());
-    }
-    if registered_path.as_deref() == Some(APP_CAPABILITIES) {
-        CURRENT_USER
-            .open(r"Software\RegisteredApplications")
-            .and_then(|applications| applications.remove_value(APP_REGISTRY_NAME))
-            .map_err(err)?;
-    }
-    if CURRENT_USER.open(APP_CAPABILITIES).is_ok() {
-        CURRENT_USER.remove_tree(APP_CAPABILITIES).map_err(err)?;
-    }
-    Ok(())
-}
-
-fn registered_application_path() -> Result<Option<String>> {
-    let applications = match CURRENT_USER.open(r"Software\RegisteredApplications") {
-        Ok(applications) => Some(applications),
-        Err(error)
-            if error.code() == ERROR_FILE_NOT_FOUND.to_hresult()
-                || error.code() == ERROR_PATH_NOT_FOUND.to_hresult() =>
-        {
-            None
-        }
-        Err(error) => return Err(err(error)),
-    };
-    let registered_path = match applications.as_ref() {
-        Some(applications) => match applications.get_string(APP_REGISTRY_NAME) {
-            Ok(path) => Some(path),
-            Err(error)
-                if error.code() == ERROR_FILE_NOT_FOUND.to_hresult()
-                    || error.code() == ERROR_PATH_NOT_FOUND.to_hresult() =>
-            {
-                None
-            }
-            Err(error) => return Err(err(error)),
-        },
-        None => None,
-    };
-    Ok(registered_path)
-}
-
-fn capabilities_registered() -> bool {
-    registered_application_path().is_ok_and(|path| path.as_deref() == Some(APP_CAPABILITIES))
-}
-
-fn snapshot_value(
-    backup: &Key,
-    label: &str,
-    source: Option<&Key>,
-    source_name: &str,
-) -> Result<()> {
-    let value = source
-        .and_then(|key| key.get_value(source_name).ok())
-        .and_then(|value| {
-            let ty = value.ty();
-            String::try_from(value).ok().map(|value| (value, ty))
-        });
-    backup
-        .set_u32(format!("{label}Present"), u32::from(value.is_some()))
-        .map_err(err)?;
-    if let Some((value, ty)) = value {
-        backup.set_string(label, value).map_err(err)?;
-        let value_type = if ty == Type::ExpandString {
-            "ExpandString"
-        } else {
-            "String"
-        };
-        backup
-            .set_string(format!("{label}Type"), value_type)
-            .map_err(err)?;
-    }
-    Ok(())
-}
-
-fn backup_user_protocol(classes: &Key) -> Result<()> {
-    let active_backup = CURRENT_USER
-        .open(PROTOCOL_BACKUP)
-        .and_then(|key| key.get_u32("Active"))
-        .ok()
-        == Some(1);
-    if active_backup {
-        let exe = std::env::current_exe().map_err(err)?;
-        let expected = format!("\"{}\" \"%1\"", exe.display());
-        if protocol_command(classes).as_deref() == Some(expected.as_str()) {
-            return Ok(());
-        }
-        CURRENT_USER.remove_tree(PROTOCOL_BACKUP).map_err(err)?;
-    }
-    let backup = CURRENT_USER.create(PROTOCOL_BACKUP).map_err(err)?;
-    let duty = classes.open("duty").ok();
-    let shell = duty.as_ref().and_then(|key| key.open("shell").ok());
-    let open = shell.as_ref().and_then(|key| key.open("open").ok());
-    let command = duty
-        .as_ref()
-        .and_then(|key| key.open(r"shell\open\command").ok());
-    backup
-        .set_u32("HadUserKey", u32::from(duty.is_some()))
-        .map_err(err)?;
-    backup
-        .set_u32("HadShellKey", u32::from(shell.is_some()))
-        .map_err(err)?;
-    backup
-        .set_u32("HadOpenKey", u32::from(open.is_some()))
-        .map_err(err)?;
-    backup
-        .set_u32("HadCommandKey", u32::from(command.is_some()))
-        .map_err(err)?;
-    snapshot_value(&backup, "Description", duty.as_ref(), "")?;
-    snapshot_value(&backup, "Verb", shell.as_ref(), "")?;
-    snapshot_value(&backup, "UrlProtocol", duty.as_ref(), "URL Protocol")?;
-    snapshot_value(&backup, "Command", command.as_ref(), "")?;
-    snapshot_value(
-        &backup,
-        "DelegateExecute",
-        command.as_ref(),
-        "DelegateExecute",
-    )?;
-    backup.set_u32("Active", 1).map_err(err)?;
-    Ok(())
-}
-
-fn restore_value(backup: &Key, target: &Key, label: &str, target_name: &str) -> Result<()> {
-    if backup.get_u32(format!("{label}Present")).ok() == Some(1) {
-        let value = backup.get_string(label).map_err(err)?;
-        if backup
-            .get_string(format!("{label}Type"))
-            .is_ok_and(|kind| kind == "ExpandString")
-        {
-            target.set_expand_string(target_name, value).map_err(err)?;
-        } else {
-            target.set_string(target_name, value).map_err(err)?;
-        }
-    } else {
-        let _ = target.remove_value(target_name);
-    }
-    Ok(())
-}
-
-fn restore_user_protocol(classes: &Key) -> Result<bool> {
-    let Ok(backup) = CURRENT_USER.open(PROTOCOL_BACKUP) else {
-        return Ok(false);
-    };
-    if backup.get_u32("Active").ok() != Some(1) {
-        return Ok(false);
-    }
-    if backup.get_u32("HadUserKey").ok() != Some(1) {
-        let _ = classes.remove_tree("duty");
-        let _ = CURRENT_USER.remove_tree(PROTOCOL_BACKUP);
-        return Ok(true);
-    }
-
-    let duty = classes.create("duty").map_err(err)?;
-    let shell = duty.create("shell").map_err(err)?;
-    let _open = shell.create("open").map_err(err)?;
-    let command = duty.create(r"shell\open\command").map_err(err)?;
-    restore_value(&backup, &duty, "Description", "")?;
-    restore_value(&backup, &shell, "Verb", "")?;
-    restore_value(&backup, &duty, "UrlProtocol", "URL Protocol")?;
-    restore_value(&backup, &command, "Command", "")?;
-    restore_value(&backup, &command, "DelegateExecute", "DelegateExecute")?;
-    if backup.get_u32("HadCommandKey").ok() != Some(1) {
-        let _ = duty.remove_tree(r"shell\open\command");
-    }
-    if backup.get_u32("HadOpenKey").ok() != Some(1) {
-        let _ = duty.remove_tree(r"shell\open");
-    }
-    if backup.get_u32("HadShellKey").ok() != Some(1) {
-        let _ = duty.remove_tree("shell");
-    }
-    let _ = CURRENT_USER.remove_tree(PROTOCOL_BACKUP);
-    Ok(true)
-}
-
-fn registry(protocol: bool, enabled: bool, force: bool) -> Result<()> {
+fn startup(enabled: bool) -> Result<()> {
     let exe = std::env::current_exe().map_err(err)?;
-    if !protocol {
-        let run = CURRENT_USER
-            .create(r"Software\Microsoft\Windows\CurrentVersion\Run")
-            .map_err(err)?;
-        let cmd = format!("\"{}\" --autostart", exe.display());
-        return set_startup(&run, &cmd, enabled);
-    }
-    let classes = CURRENT_USER.create(r"Software\Classes").map_err(err)?;
-    let cmd = format!("\"{}\" \"%1\"", exe.display());
-    if enabled {
-        if protocol_conflict() && !force {
-            return Err("duty:// 已由其他程序注册，请使用“强制注册”按钮接管".into());
-        }
-        let direct_handler_existed = protocol_command(&classes).as_deref() == Some(cmd.as_str());
-        let app_handler_existed = classes.open(PROTOCOL_PROG_ID).is_ok();
-        let capabilities_existed = capabilities_registered();
-        backup_user_protocol(&classes)?;
-        let registered: Result<()> = (|| {
-            register_protocol_classes(&classes, &exe)?;
-            register_capabilities(&exe)?;
-            let command = classes
-                .open(r"duty\shell\open\command")
-                .and_then(|key| key.get_string(""))
-                .map_err(err)?;
-            if command != cmd {
-                return Err("duty:// 注册表写入校验失败".into());
-            }
-            if class_command(&classes, PROTOCOL_PROG_ID).as_deref() != Some(cmd.as_str()) {
-                return Err("AutoDuty 默认应用声明校验失败".into());
-            }
-            Ok(())
-        })();
-        if let Err(error) = registered {
-            let rollback: Result<()> = (|| {
-                if !direct_handler_existed
-                    && !restore_user_protocol(&classes)?
-                    && protocol_command(&classes).as_deref() == Some(cmd.as_str())
-                {
-                    classes.remove_tree("duty").map_err(err)?;
-                }
-                if !app_handler_existed
-                    && class_command(&classes, PROTOCOL_PROG_ID).as_deref() == Some(cmd.as_str())
-                {
-                    classes.remove_tree(PROTOCOL_PROG_ID).map_err(err)?;
-                }
-                if !capabilities_existed {
-                    remove_capabilities()?;
-                }
-                Ok(())
-            })();
-            return match rollback {
-                Ok(()) => Err(error),
-                Err(rollback_error) => {
-                    Err(format!("{error}，注册失败后的回滚未完成：{rollback_error}"))
-                }
-            };
-        }
-    } else {
-        if protocol_command(&classes).as_deref() == Some(cmd.as_str())
-            && !restore_user_protocol(&classes)?
-        {
-            classes.remove_tree("duty").map_err(err)?;
-        }
-        let selected_prog_id = CURRENT_USER
-            .open(USER_CHOICE)
-            .ok()
-            .and_then(|key| key.get_string("ProgId").ok());
-        if selected_prog_id.as_deref() != Some(PROTOCOL_PROG_ID)
-            && class_command(&classes, PROTOCOL_PROG_ID)
-                .as_deref()
-                .is_some_and(|command| command == cmd)
-        {
-            classes.remove_tree(PROTOCOL_PROG_ID).map_err(err)?;
-        }
-        remove_capabilities()?;
-    }
+    let run = CURRENT_USER
+        .create(r"Software\Microsoft\Windows\CurrentVersion\Run")
+        .map_err(err)?;
+    let cmd = format!("\"{}\" --autostart", exe.display());
+    set_startup(&run, &cmd, enabled)
+}
+
+fn register_protocol(enabled: bool, force: bool) -> Result<()> {
+    let exe = std::env::current_exe().map_err(err)?;
+    protocol::apply(&exe, enabled, force)?;
     unsafe {
         SHChangeNotify(
             SHCNE_ASSOCCHANGED,
@@ -488,85 +134,50 @@ pub fn apply(old: &Config, new: &Config) -> Result<()> {
     apply_with_force(old, new, false)
 }
 
-pub fn apply_force(old: &Config, new: &Config) -> Result<()> {
+fn apply_force(old: &Config, new: &Config) -> Result<()> {
     apply_with_force(old, new, true)
 }
 
 fn apply_with_force(old: &Config, new: &Config, force: bool) -> Result<()> {
     let change = old.auto_start != new.auto_start;
     if change {
-        registry(false, new.auto_start, false)?
+        startup(new.auto_start)?
     }
-    if (old.register_protocol != new.register_protocol || (force && new.register_protocol))
-        && let Err(e) = registry(true, new.register_protocol, force && new.register_protocol)
+    if old.register_protocol != new.register_protocol
+        && let Err(e) = register_protocol(new.register_protocol, force && new.register_protocol)
     {
         if change {
-            registry(false, old.auto_start, false)?
+            startup(old.auto_start)?
         }
         return Err(e);
     }
+    SEND_ENABLED.store(new.url_enabled, Ordering::Release);
     Ok(())
 }
 
-pub fn force_protocol(w: &crate::MainWindow) -> Result<()> {
-    let Some((service, _, _)) = APP.get() else {
-        return Err("桌面服务尚未准备好".into());
-    };
-    let service = service.clone();
-    let weak = w.as_weak();
-    std::thread::Builder::new()
-        .name("AutoDuty protocol registration".into())
-        .spawn(move || {
-            let current = service.config();
-            let result = if current.register_protocol {
-                registry(true, true, true).map(|()| current)
-            } else {
-                service.set_config_with(
-                    ConfigPatch {
-                        register_protocol: Some(true),
-                        ..Default::default()
-                    },
-                    apply_force,
-                )
-            };
-            let conflict = protocol_conflict();
-            match result {
-                Ok(_) => {
-                    let settings_opened = conflict
-                        && open::that("ms-settings:defaultapps?registeredAppUser=AutoDuty")
-                            .or_else(|_| open::that("ms-settings:defaultapps"))
-                            .is_ok();
-                    ui(&weak, move |w| {
-                        w.set_protocol(true);
-                        w.set_protocol_conflict(conflict);
-                        w.invoke_remember_protocol();
-                        w.set_settings_saving(false);
-                        let message = if conflict && settings_opened {
-                            "duty:// 已注册。请在默认应用设置中选择 AutoDuty 接管 duty://"
-                        } else if conflict {
-                            "duty:// 已注册。请在 Windows 默认应用设置中选择 AutoDuty 接管 duty://"
-                        } else {
-                            "duty:// 已由 AutoDuty 接管"
-                        };
-                        w.set_message(message.into());
-                    });
-                }
-                Err(error) => {
-                    ui(&weak, move |w| {
-                        w.set_protocol_conflict(conflict);
-                        w.set_settings_saving(false);
-                        w.set_message(error.into());
-                    });
-                }
-            }
-        })
-        .map_err(err)?;
-    Ok(())
+pub fn force_protocol(service: &Service) -> Result<()> {
+    // Settings::set skips unchanged patches. A user may be repairing a
+    // broken handler or switching from an installed copy to a portable one.
+    if service.config().register_protocol {
+        return register_protocol(true, true);
+    }
+    service
+        .set_config_with(
+            ConfigPatch {
+                register_protocol: Some(true),
+                ..Default::default()
+            },
+            apply_force,
+        )
+        .map(|_| ())
 }
 
 pub fn confirm_force_protocol(w: &crate::MainWindow) -> bool {
+    let Some(_guard) = shutdown::native_dialog(&shutdown::CONFIRM) else {
+        return false;
+    };
     let text = HSTRING::from(
-        "强制注册会接管当前用户的 duty:// 协议项，并将 AutoDuty 注册为可选默认应用。打开 duty://send 后，AutoDuty 会按已保存的排班直接发送，不会再弹出预览确认。若 Windows 当前仍使用其他默认应用，注册后会打开系统设置，请在那里选择 AutoDuty。\n\n继续接管吗？",
+        "将直接覆盖当前用户的 duty:// 注册，改用正在运行的 AutoDuty 打开链接，同时启用「URL 调用」。\n\n开启「URL 发送」时，打开 duty://send 会按已保存的排班直接发送。请只打开可信链接。\n\n确认覆盖吗？",
     );
     let parent = w
         .window()
@@ -584,10 +195,15 @@ pub fn confirm_force_protocol(w: &crate::MainWindow) -> bool {
             w!("AutoDuty"),
             MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2,
         ) == IDYES
+            && !exiting()
     }
 }
+
 pub fn pick(save_as: Option<&str>) -> Result<Option<PathBuf>> {
     use std::os::windows::ffi::OsStringExt;
+    let Some(_guard) = shutdown::native_dialog(&shutdown::PICKER) else {
+        return Ok(None);
+    };
     let mut buf = [0u16; 32768];
     if let Some(name) = save_as {
         put(&mut buf, name);
@@ -612,6 +228,9 @@ pub fn pick(save_as: Option<&str>) -> Result<Option<PathBuf>> {
             data.Flags |= OFN_FILEMUSTEXIST;
             GetOpenFileNameW(&mut data)
         };
+        if exiting() {
+            return Ok(None);
+        }
         if !picked.as_bool() {
             return if CommDlgExtendedError().0 == 0 {
                 Ok(None)
@@ -765,13 +384,26 @@ fn chinese_menu() -> bool {
 }
 
 fn launch(source: Option<Source>) {
+    if exiting() {
+        return;
+    }
     if let Some((s, w, rt)) = APP.get() {
-        if let Some(src) = source
-            && (src != Source::Protocol || s.config().register_protocol)
-        {
-            rt.spawn_blocking(move || deliver(s, w, None, src));
+        if let Some(src) = source {
+            rt.spawn_blocking(move || {
+                if exiting() {
+                    return;
+                }
+                if src == Source::Protocol && !s.config().register_protocol {
+                    launch(None);
+                } else {
+                    deliver(s, w, None, src);
+                }
+            });
         } else {
             ui(w, |w| {
+                if exiting() {
+                    return;
+                }
                 if let Err(e) = w.show() {
                     error(&format!("无法恢复主窗口：{e}"));
                     return;
@@ -788,7 +420,8 @@ fn launch(source: Option<Source>) {
 unsafe extern "system" fn proc(h: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            id if id != 0 && id == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+            EVENT | LAUNCH | WM_COMMAND if exiting() => {}
+            id if id != 0 && id == TASKBAR_CREATED.load(Ordering::Relaxed) && !exiting() => {
                 register_icon(h);
                 if !tray_ready() {
                     launch(None);
@@ -798,60 +431,48 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESU
             EVENT if b.0 as u32 == WM_LBUTTONUP => launch(None),
             EVENT if b.0 as u32 == WM_RBUTTONUP => {
                 if let Ok(menu) = CreatePopupMenu() {
-                    let (open, send, exit, confirm) = if chinese_menu() {
-                        (
-                            w!("打开 AutoDuty"),
-                            w!("立即发送"),
-                            w!("退出"),
-                            w!("按当前排班和已保存模板发送？"),
-                        )
+                    let (open, send, exit) = if chinese_menu() {
+                        (w!("打开 AutoDuty"), w!("立即发送"), w!("退出"))
                     } else {
-                        (
-                            w!("Open AutoDuty"),
-                            w!("Send now"),
-                            w!("Exit"),
-                            w!("Send using the current schedule and saved template?"),
-                        )
+                        (w!("Open AutoDuty"), w!("Send now"), w!("Exit"))
                     };
-                    let _ = AppendMenuW(menu, MF_STRING, 1, open);
-                    let enabled = APP.get().is_some_and(|(s, _, _)| s.config().url_enabled);
-                    let _ = AppendMenuW(menu, if enabled { MF_STRING } else { MF_GRAYED }, 2, send);
-                    let _ = AppendMenuW(menu, MF_STRING, 3, exit);
+                    let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, open);
+                    // The settings mutex can be held by filesystem or shell I/O.
+                    // Opening the menu, especially Exit, must never wait on it.
+                    let enabled = SEND_ENABLED.load(Ordering::Acquire);
+                    let _ = AppendMenuW(
+                        menu,
+                        if enabled { MF_STRING } else { MF_GRAYED },
+                        MENU_SEND,
+                        send,
+                    );
+                    let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, exit);
                     let mut p = POINT::default();
                     let _ = GetCursorPos(&mut p);
                     let _ = SetForegroundWindow(h);
-                    let cmd = TrackPopupMenu(
-                        menu,
-                        TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                        p.x,
-                        p.y,
-                        None,
-                        h,
-                        None,
-                    )
-                    .0;
+                    // Let Windows dispatch WM_COMMAND after the native menu closes.
+                    let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON, p.x, p.y, None, h, None);
                     let _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
                     let _ = DestroyMenu(menu);
-                    match cmd {
-                        1 => launch(None),
-                        2 => {
-                            if MessageBoxW(
-                                Some(h),
-                                confirm,
-                                w!("AutoDuty"),
-                                MB_YESNO | MB_DEFBUTTON2,
-                            ) == IDYES
-                            {
-                                launch(Some(Source::Tray))
-                            }
-                        }
-                        3 => {
-                            let _ = slint::quit_event_loop();
-                        }
-                        _ => {}
-                    }
                 }
             }
+            WM_COMMAND if b.0 == 0 => match a.0 {
+                MENU_OPEN => launch(None),
+                MENU_SEND if SEND_ENABLED.load(Ordering::Acquire) => {
+                    let confirm = if chinese_menu() {
+                        w!("按当前排班和已保存模板发送？")
+                    } else {
+                        w!("Send using the current schedule and saved template?")
+                    };
+                    if MessageBoxW(Some(h), confirm, w!("AutoDuty"), MB_YESNO | MB_DEFBUTTON2)
+                        == IDYES
+                    {
+                        launch(Some(Source::Tray))
+                    }
+                }
+                MENU_EXIT => request_exit(),
+                _ => {}
+            },
             WM_CLOSE => {
                 TRAY_READY.store(false, Ordering::Release);
                 let _ = Shell_NotifyIconW(NIM_DELETE, &icon(h));
@@ -951,10 +572,11 @@ fn tray(name: HSTRING) -> Result<isize> {
 }
 pub fn install(s: Arc<Service>, w: Ui) -> Result<bool> {
     let cfg = s.config();
+    SEND_ENABLED.store(cfg.url_enabled, Ordering::Release);
     let name = window_name(&crate::data_dir()?);
     let _ = APP.set((s, w, tokio::runtime::Handle::current()));
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         let result = tray(name);
         let ok = result.is_ok();
         let _ = tx.send(result);
@@ -967,8 +589,13 @@ pub fn install(s: Arc<Service>, w: Ui) -> Result<bool> {
             }
         }
     });
+    let _ = TRAY_THREAD.set(thread);
     let id = rx.recv().map_err(err)??;
-    HANDLE_ID.store(id, Ordering::Relaxed);
+    HANDLE_ID.store(id, Ordering::Release);
+    if exiting() {
+        remove();
+        return Ok(true);
+    }
     if send_arg() && cfg.register_protocol {
         launch(Some(Source::Protocol));
         return Ok(tray_ready());
@@ -1016,7 +643,7 @@ pub fn remote_or_basic() -> bool {
         true
     }
 }
-pub fn remove() {
+fn remove() {
     let id = HANDLE_ID.swap(0, Ordering::AcqRel);
     if id == 0 {
         return;
@@ -1025,27 +652,5 @@ pub fn remove() {
     unsafe {
         TRAY_READY.store(false, Ordering::Release);
         let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
-    }
-}
-
-#[cfg(test)]
-mod protocol_tests {
-    use super::command_executable;
-
-    #[test]
-    fn reads_quoted_protocol_commands_with_spaces() {
-        assert_eq!(
-            command_executable(r#""C:\Program Files\AutoDuty\AutoDuty.exe" "%1""#),
-            Some(r"C:\Program Files\AutoDuty\AutoDuty.exe")
-        );
-    }
-
-    #[test]
-    fn reads_unquoted_protocol_commands() {
-        assert_eq!(
-            command_executable(r"C:\AutoDuty.exe %1"),
-            Some(r"C:\AutoDuty.exe")
-        );
-        assert_eq!(command_executable("  "), None);
     }
 }
