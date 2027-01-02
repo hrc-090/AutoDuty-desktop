@@ -1,5 +1,18 @@
 # Run with PowerShell 7 on a clean Windows runner. The smoke test is offline.
 $ErrorActionPreference = 'Stop'
+function Invoke-AutoDutyInstallerRaw {
+    param(
+        [Parameter(Mandatory)][string]$InstallerPath,
+        [Parameter(Mandatory)][string]$InstallerArguments
+    )
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $InstallerPath
+    $startInfo.Arguments = $InstallerArguments
+    $startInfo.UseShellExecute = $false
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    $process.WaitForExit()
+    return $process
+}
 if (!('AutoDutySmoke' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
@@ -59,7 +72,7 @@ try {
 
     $installDir = Join-Path $root 'Custom AutoDuty Install'
     $installArguments = '/S /D=' + $installDir
-    $installCheck = Start-Process $installer -ArgumentList $installArguments -Wait -PassThru
+    $installCheck = Invoke-AutoDutyInstallerRaw -InstallerPath $installer -InstallerArguments $installArguments
     if ($installCheck.ExitCode -ne (1000000 + $app.Id) -or (Test-Path (Join-Path $installDir 'AutoDuty.exe'))) {
         throw "The installer did not report a running AutoDuty process (exit code $($installCheck.ExitCode))"
     }
@@ -92,7 +105,7 @@ try {
     New-Item -ItemType Directory -Path $unregisteredDir | Out-Null
     $unregisteredExe = Join-Path $unregisteredDir 'AutoDuty.exe'
     Set-Content -NoNewline -Path $unregisteredExe -Value 'preserve-unregistered-install'
-    $installCheck = Start-Process $installer -ArgumentList ('/S /D=' + $unregisteredDir) -Wait -PassThru
+    $installCheck = Invoke-AutoDutyInstallerRaw -InstallerPath $installer -InstallerArguments ('/S /D=' + $unregisteredDir)
     if ($installCheck.ExitCode -ne 3 -or !(Test-Path $unregisteredExe) -or
         (Get-Content -Raw $unregisteredExe) -ne 'preserve-unregistered-install') {
         throw "Unregistered-target confirmation did not block silent install (exit code $($installCheck.ExitCode))"
@@ -107,7 +120,7 @@ try {
             $processDetails = ($remaining | ForEach-Object { '{0} session={1} path={2}' -f $_.Id, $_.SessionId, $_.Path }) -join '; '
             Write-Host "Remaining AutoDuty processes: $processDetails"
         }
-        $installCheck = Start-Process $installer -ArgumentList $installArguments -Wait -PassThru
+        $installCheck = Invoke-AutoDutyInstallerRaw -InstallerPath $installer -InstallerArguments $installArguments
         $installCode = $installCheck.ExitCode
         if ($installCode -gt 1000000) {
             $matchedPid = $installCode - 1000000
