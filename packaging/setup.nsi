@@ -471,10 +471,12 @@ Function WriteInstallerTrace
  ReadEnvStr $R8 "AUTODUTY_INSTALLER_TRACE_PATH"
  StrCmp $R8 "" done
  System::Call 'kernel32::GetLastError() i.r6'
+ System::Call 'kernel32::GetCommandLineW() p.r4'
+ System::Call '*$4(&w1024 .r5)'
  ClearErrors
  FileOpen $R9 "$R8" a
  IfErrors done
- FileWrite $R9 "stage=$R7 path=$INSTDIR legacy=$LegacyDir duplicates=$DuplicateCount win32=$6$\r$\n"
+ FileWrite $R9 "stage=$R7 path=$INSTDIR legacy=$LegacyDir duplicates=$DuplicateCount win32=$6 command=$5$\r$\n"
  FileClose $R9
  done:
 FunctionEnd
