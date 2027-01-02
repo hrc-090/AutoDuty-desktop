@@ -18,8 +18,13 @@ if (!('AutoDutySmoke' -as [type])) {
 using System;
 using System.Runtime.InteropServices;
 public static class AutoDutySmoke {
-    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int command);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
@@ -39,6 +44,22 @@ public static class AutoDutySmoke {
     }
     public static bool HasVisibleMainWindow(int processId) {
         return FindOwnedWindow(processId, null, "AutoDuty", true) != IntPtr.Zero;
+    }
+    public static bool HasCustomCaption(IntPtr hwnd) {
+        return GetClientRect(hwnd, out Rect client) && GetWindowRect(hwnd, out Rect frame)
+            && client.Right == frame.Right - frame.Left && client.Bottom == frame.Bottom - frame.Top;
+    }
+    public static bool ClickCaption(IntPtr hwnd, int fromRight) {
+        // Send pointer events through the Slint hit test. Direct SW_* requests
+        // would not exercise the custom caption or its button bindings.
+        if (!GetClientRect(hwnd, out Rect client)) return false;
+        double scale = GetDpiForWindow(hwnd) / 96.0;
+        int x = client.Right - (int)Math.Round(fromRight * scale);
+        int y = (int)Math.Round(18 * scale);
+        IntPtr point = (IntPtr)((y << 16) | x);
+        return x > 0 && y > 0 && PostMessage(hwnd, 0x0200, IntPtr.Zero, point)
+            && PostMessage(hwnd, 0x0201, (IntPtr)1, point)
+            && PostMessage(hwnd, 0x0202, IntPtr.Zero, point);
     }
     public static bool ExitFromTray(int processId) {
         IntPtr hwnd = FindOwnedWindow(processId, "AutoDuty.Native.Tray", null, false);
@@ -88,12 +109,22 @@ try {
         if (!(Test-Path (Join-Path $profileDir $file))) { throw "Missing $file" }
     }
     $window = $app.MainWindowHandle
-    if (![AutoDutySmoke]::ShowWindowAsync($window, 6)) { throw 'Could not request minimize' }
+    if (![AutoDutySmoke]::HasCustomCaption($window)) { throw 'Found native non-client title bar' }
+    foreach ($maximize in @($true, $false)) {
+        if (![AutoDutySmoke]::ClickCaption($window, 69)) { throw 'Could not click maximize/restore' }
+        $deadline = (Get-Date).AddSeconds(5)
+        do {
+            Start-Sleep -Milliseconds 100
+            if ((Get-Date) -gt $deadline) { throw "Custom caption failed to set maximized=$maximize" }
+        } until ([AutoDutySmoke]::IsZoomed($window) -eq $maximize)
+    }
+    if (![AutoDutySmoke]::ClickCaption($window, 115)) { throw 'Could not click minimize' }
     $deadline = (Get-Date).AddSeconds(5)
     while (![AutoDutySmoke]::IsIconic($window)) {
         Start-Sleep -Milliseconds 100
         if ((Get-Date) -gt $deadline) { throw 'Original window did not minimize' }
     }
+    Write-Host 'Frameless window, custom maximize, restore and minimize passed.'
     $again = Start-Process $exe -PassThru
     if (!$again.WaitForExit(8000) -or $again.ExitCode -ne 0 -or $app.HasExited) {
         throw 'Single-instance check failed'
@@ -183,7 +214,7 @@ try {
     # window. Check the actual window and any replacement created by winit.
     $installedWindow = $installed.MainWindowHandle
     if (![AutoDutySmoke]::HasVisibleMainWindow($installed.Id)) { throw 'No visible AutoDuty window before close' }
-    if (!$installed.CloseMainWindow()) { throw 'Failed to request close to tray' }
+    if (![AutoDutySmoke]::ClickCaption($installedWindow, 23)) { throw 'Could not click custom close' }
     $deadline = (Get-Date).AddSeconds(5)
     do {
         Start-Sleep -Milliseconds 80

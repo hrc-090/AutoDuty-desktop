@@ -6,7 +6,7 @@ Unicode true
 ${Using:StrFunc} StrStr
 
 !ifndef VERSION
- !define VERSION "2.1.3"
+ !define VERSION "2.1.4"
 !endif
 !define UNINSTALL_ROOT "Software\Microsoft\Windows\CurrentVersion\Uninstall"
 !define NATIVE_KEY "${UNINSTALL_ROOT}\AutoDutyNative"

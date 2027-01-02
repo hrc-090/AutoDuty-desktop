@@ -1,0 +1,98 @@
+import { Style, Hint } from "shared.slint";
+
+component CaptionButton inherits Rectangle {
+    in property <string> label;
+    in property <string> symbol;
+    in property <bool> danger;
+    callback activated;
+    width: 46px;
+    height: 36px;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { activated(); }
+    forward-focus: keys;
+    background: mouse.has-hover
+        ? (danger ? (mouse.pressed ? #962d30 : #c4383c)
+                  : (mouse.pressed ? Style.line : Style.ink.transparentize(0.92)))
+        : transparent;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Style.accent;
+    animate background { duration: 80ms; }
+
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.symbol;
+        fill: transparent;
+        stroke: root.danger && mouse.has-hover ? #ffffff : Style.ink;
+        stroke-width: 1.25px;
+    }
+    mouse := TouchArea { clicked => { root.activated(); } }
+    keys := FocusScope {
+        width: 0px;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == Key.Space || e.text == Key.Return {
+                if !e.repeat { root.activated(); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    private property <bool> show-tip;
+    private property <bool> hovering: mouse.has-hover && !mouse.pressed;
+    delay := Timer {
+        interval: 600ms;
+        running: root.hovering && !root.show-tip;
+        triggered => { root.show-tip = root.hovering; }
+    }
+    changed hovering => { show-tip = false; }
+    changed label => { show-tip = false; }
+    if root.show-tip && root.hovering: Rectangle {
+        width: tip.preferred-width + 16px;
+        height: 26px;
+        x: root.danger ? root.width - self.width - 6px : (root.width - self.width) / 2;
+        y: root.height + 4px;
+        background: Style.ink;
+        border-radius: 5px;
+        tip := Hint { text: root.label; color: Style.surface; horizontal-alignment: center; }
+    }
+}
+
+export component TitleBar inherits Rectangle {
+    in property <bool> is-maximized;
+    callback minimize;
+    callback toggle-maximize;
+    callback request-close;
+
+    // The logo and page heading form the caption. Keep the controls above the
+    // drag area so a press on a control can never move the window.
+    WindowMoveArea {
+        TouchArea { double-clicked => { root.toggle-maximize(); } }
+    }
+    HorizontalLayout {
+        x: root.width - self.width;
+        y: 0px;
+        width: self.preferred-width;
+        height: 36px;
+        CaptionButton {
+            label: "最小化";
+            symbol: "M 2.5 8.5 H 13.5";
+            activated => { root.minimize(); }
+        }
+        CaptionButton {
+            label: root.is-maximized ? "还原" : "最大化";
+            symbol: root.is-maximized ? "M 5 5 V 2.5 H 13.5 V 11 H 11 M 2.5 5 H 11 V 13.5 H 2.5 Z"
+                                      : "M 3 3 H 13 V 13 H 3 Z";
+            activated => { root.toggle-maximize(); }
+        }
+        CaptionButton {
+            label: "关闭";
+            symbol: "M 3 3 L 13 13 M 13 3 L 3 13";
+            danger: true;
+            activated => { root.request-close(); }
+        }
+    }
+}

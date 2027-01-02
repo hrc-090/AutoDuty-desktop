@@ -54,7 +54,6 @@ pub fn configure(w: &MainWindow, s: &Service) {
     w.set_hour(cfg.switch_hour.to_string().into());
     w.set_template(cfg.duty_template.as_str().into());
     w.set_saved_template(cfg.duty_template.into());
-    w.set_windows_host(cfg!(windows));
     w.set_version(env!("CARGO_PKG_VERSION").into());
     w.set_theme(match cfg.theme.as_str() {
         "light" => 1,

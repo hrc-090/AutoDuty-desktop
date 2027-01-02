@@ -105,6 +105,7 @@ fn start() -> Result<()> {
         .build()
         .map_err(err)?;
     let window = MainWindow::new().map_err(err)?;
+    window.set_windows_host(cfg!(windows));
     let weak = window.as_weak();
     let (tx, rx) = mpsc::channel::<Option<Job>>();
     let q = Queue(tx);

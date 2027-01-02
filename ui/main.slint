@@ -1,5 +1,6 @@
 import { Palette } from "std-widgets.slint";
 import { Label, Hint, Tool, Glyph, Style, Command, HoverTip, Badge, Rule } from "shared.slint";
+import { TitleBar } from "titlebar.slint";
 import { WorkbookPage, Sheet, Row, Column } from "editor.slint";
 import { Dashboard, DaySummary } from "dashboard.slint";
 import { SettingsPage } from "settings.slint";
@@ -31,6 +32,9 @@ export component MainWindow inherits Window {
 
     in property <string> version;
     in property <bool> windows-host;
+    private property <bool> custom-caption: windows-host && !root.full-screen;
+    no-frame: windows-host;
+    resize-border-width: custom-caption && !root.maximized ? 5px : 0px;
     in-out property <int> page;
     in property <DaySummary> today;
     in property <DaySummary> tomorrow;
@@ -266,6 +270,7 @@ export component MainWindow inherits Window {
             spacing: root.height < 650px ? 10px : 14px;
             HorizontalLayout {
                 height: root.height < 650px ? 58px : 68px;
+                padding-right: root.custom-caption ? 134px : 0px;
                 spacing: 12px;
                 VerticalLayout {
                     horizontal-stretch: 1;
@@ -361,10 +366,20 @@ export component MainWindow inherits Window {
             }
         }
     }
+    if root.custom-caption: TitleBar {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height < 650px ? 68px : 80px;
+        is-maximized: root.maximized;
+        minimize => { root.minimized = true; }
+        toggle-maximize => { root.maximized = !root.maximized; }
+        request-close => { root.close(); }
+    }
     if root.message != "": Rectangle {
-        width: min(580px, note.preferred-width + 78px);
+        width: min(root.custom-caption ? root.width - 452px : root.width, 580px, note.preferred-width + 78px);
         height: max(42px, note.preferred-height + 14px);
-        x: root.width - self.width - 18px;
+        x: root.width - self.width - (root.custom-caption ? 152px : 18px);
         y: 14px;
         background: Style.ink;
         border-radius: 8px;
@@ -391,9 +406,9 @@ export component MainWindow inherits Window {
     dialog := Confirmation {
         // Modal content must never constrain the size of the main window.
         x: 0px;
-        y: 0px;
+        y: root.custom-caption ? 36px : 0px;
         width: root.width;
-        height: root.height;
+        height: root.height - self.y;
         visible: root.confirm != Command.idle;
         command: root.confirm;
         question: root.question;
