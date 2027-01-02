@@ -55,23 +55,42 @@ try {
     $installDir = Join-Path $root 'Custom AutoDuty Install'
     $installArguments = '/S /D=' + $installDir
     $installCheck = Start-Process $installer -ArgumentList $installArguments -Wait -PassThru
-    if ($installCheck.ExitCode -eq 0 -or (Test-Path (Join-Path $installDir 'AutoDuty.exe'))) {
-        throw 'The installer did not stop while AutoDuty was running'
+    if ($installCheck.ExitCode -ne 2 -or (Test-Path (Join-Path $installDir 'AutoDuty.exe'))) {
+        throw "The installer did not report a running AutoDuty process (exit code $($installCheck.ExitCode))"
     }
     Write-Host 'Installer correctly stopped before replacing the running application.'
 
-    $app.Kill()
+    $app.Kill($true)
     $app.WaitForExit()
     $app = $null
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        $remaining = @(Get-Process -Name AutoDuty -ErrorAction SilentlyContinue)
+        if ($remaining.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    if ($remaining.Count -gt 0) {
+        $pids = ($remaining.Id -join ', ')
+        foreach ($process in $remaining) { $process.Kill($true) }
+        $deadline = (Get-Date).AddSeconds(5)
+        do {
+            Start-Sleep -Milliseconds 100
+            $remaining = @(Get-Process -Name AutoDuty -ErrorAction SilentlyContinue)
+        } while ($remaining.Count -gt 0 -and (Get-Date) -lt $deadline)
+        if ($remaining.Count -gt 0) {
+            throw "AutoDuty test process tree could not be cleared (initial PIDs $pids)"
+        }
+        Write-Host "Cleared leftover AutoDuty test process tree (PIDs $pids)."
+    }
 
     $unregisteredDir = Join-Path $root 'Existing AutoDuty Copy'
     New-Item -ItemType Directory -Path $unregisteredDir | Out-Null
     $unregisteredExe = Join-Path $unregisteredDir 'AutoDuty.exe'
     Set-Content -NoNewline -Path $unregisteredExe -Value 'preserve-unregistered-install'
     $installCheck = Start-Process $installer -ArgumentList ('/S /D=' + $unregisteredDir) -Wait -PassThru
-    if (!(Test-Path $unregisteredExe) -or
+    if ($installCheck.ExitCode -ne 3 -or !(Test-Path $unregisteredExe) -or
         (Get-Content -Raw $unregisteredExe) -ne 'preserve-unregistered-install') {
-        throw 'The installer replaced an unregistered application without confirmation'
+        throw "Unregistered-target confirmation did not block silent install (exit code $($installCheck.ExitCode))"
     }
     Write-Host 'Silent installation correctly preserved an unregistered target.'
 
