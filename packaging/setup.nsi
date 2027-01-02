@@ -325,10 +325,9 @@ Function EnsureAutoDutyClosed
  Pop $3
  StrCmp $3 0 close_failed
  System::Call '*$3(i ${PROCESS_ENTRY_SIZE})'
- System::Call 'kernel32::Process32FirstW(p r2, p r3) i.r4 ?e'
- Pop $7
+ System::Call 'kernel32::Process32FirstW(p r2, p r3) i.r4'
+ StrCmp $4 0 first_failed
  scan:
- StrCmp $4 0 scan_done
  IntPtrOp $5 $3 + ${PROCESS_NAME_OFFSET}
  System::Call '*$5(&w260 .r6)'
  StrCmp $6 "AutoDuty.exe" matching_process
@@ -344,13 +343,16 @@ Function EnsureAutoDutyClosed
  StrCpy $0 "AutoDuty 仍在运行。请保存编辑，再从任务栏右下角的托盘菜单选择「退出」。退出后，点击「重试」继续安装。"
  Goto ask_retry
  next_process:
- System::Call 'kernel32::Process32NextW(p r2, p r3) i.r4 ?e'
- Pop $7
+ System::Call 'kernel32::Process32NextW(p r2, p r3) i.r4'
+ StrCmp $4 0 scan_done
  Goto scan
  scan_done:
  System::Free $3
  System::Call 'kernel32::CloseHandle(p r2)'
- StrCmp $7 18 done ; ERROR_NO_MORE_FILES
+ Goto done ; Process32NextW returned false at the end of this snapshot.
+ first_failed:
+ System::Free $3
+ System::Call 'kernel32::CloseHandle(p r2)'
  Goto check_failed
  close_failed:
  System::Call 'kernel32::CloseHandle(p r2)'
