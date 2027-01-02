@@ -1,12 +1,13 @@
 # AutoDuty 功能测试记录
 
-## Windows 协议注册、安装路径和桌面日志调整
+## 2.1.1 Windows 协议注册、安装路径和桌面日志调整
 
 - Windows 设置页进入时会重新检查 `duty://`，并通过 Windows Shell 查询有效处理程序。检测到其他程序后显示「强制注册」，再次确认后接管当前用户的协议键。备份记录描述、URL Protocol、命令、DelegateExecute、字符串类型和原 shell 子键形状。用户关闭注册或卸载时，若有效处理程序仍属于 AutoDuty，就恢复原注册；若用户已另选处理程序，则保留新选择。
 - NSIS 安装器沿用已登记的 AutoDuty 安装目录，覆盖 1.x electron-builder 卸载项、2.0 Tauri 带引号的路径和原生版登记项。检测其他安装时扫描用户级、系统级卸载项及常见目录，发现多个副本会列出路径提示卸载。系统级安装只提示处理，因为当前安装器按用户权限运行。
 - NSIS 3.08 完整安装脚本在本机编译通过。Wine 11 隔离前缀验证 Electron 1.0.6 的卸载 GUID、带空格并加引号的安装路径、旧卸载器调用和原目录安装。另以 2.0.0 的注册格式测试了带引号的 `%LOCALAPPDATA%\AutoDuty` 路径，并重复安装验证原生版 `InstallLocation` 被沿用。旧卸载后共享数据标记保留，另一个已登记副本仍在并进入重复安装提示列表。
-- Wine 中测试了 `REG_EXPAND_SZ` 命令、`DelegateExecute` 和非默认 `launch` 动作的恢复，卸载后类型与命令恢复，接管时新增的 `open` 子键被移除。Linux 三种窗口尺寸共 24 组 GUI 回归通过，确认不再创建桌面 `AutoDuty.log`。Rust 工作区 62 项测试、格式检查、Linux Clippy、Windows GNU Clippy 与交叉构建通过。当前机器没有执行 Windows MSVC 构建或原生 Windows 默认应用交互验证。强制注册后的 Windows `UserChoice` 行为仍需真机确认。
-- 安装器增加目标目录选择页。默认安装位置会沿用当前原生版或已登记的用户级旧版目录，选择其他路径时保留用户选择，并提示其他目录中的副本。未登记的目标目录已存在 AutoDuty 可执行文件时，会要求确认覆盖。开始覆盖前会枚举当前 Windows 会话中的 `AutoDuty.exe`。检测到运行实例时提示保存并退出，退出后可点「重试」继续，取消则放弃安装。已增加 Windows CI 冒烟步骤，验证运行期间安装被拦截、未登记目录不会在静默模式下被覆盖、退出后可安装到带空格的自选路径并启动。本机没有 Windows/MSVC 环境，尚未执行该新冒烟步骤。
+- Wine 中测试了 `REG_EXPAND_SZ` 命令、`DelegateExecute` 和非默认 `launch` 动作的恢复，卸载后类型与命令恢复，接管时新增的 `open` 子键被移除。Linux 三种窗口尺寸共 24 组 GUI 回归通过，确认不再创建桌面 `AutoDuty.log`。GitHub Windows/MSVC CI 的 60 项 Rust 测试、格式检查和 Clippy 严格检查通过。强制注册后的 Windows `UserChoice` 行为仍需真实 Windows 用户会话确认。
+- GitHub Actions 运行 [53278222837](https://github.com/hrc-090/AutoDuty-desktop/actions/runs/53278222837) 在 Windows Server runner 上通过 Windows/MSVC 构建、NSIS 打包和冒烟测试。实际验证窗口启动和恢复、单实例、运行中的旧版被安装器拦截、静默安装不覆盖未登记目标，以及退出旧版后安装到含空格的自选路径并成功启动。工件 `AutoDuty-native-windows-x64` 已下载，内部 4 项 SHA256 校验全部通过。
+- Windows 实机的用户默认协议选择行为、登录自启、真实通知、Explorer 重启、GPU、DPI、RDP 和 Microsoft Excel 打印仍待覆盖。没有在宿主机安装或改动用户数据。
 
 ## 2.1.0 Windows 启动崩溃调查与打包修正
 
