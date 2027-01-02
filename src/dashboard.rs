@@ -70,6 +70,10 @@ pub fn configure(w: &MainWindow, s: &Service) {
     w.set_hidden(cfg.start_hidden);
     w.set_updates(cfg.auto_update);
     w.set_protocol(cfg.register_protocol);
+    #[cfg(windows)]
+    w.set_protocol_conflict(desktop::protocol_conflict());
+    #[cfg(not(windows))]
+    w.set_protocol_conflict(false);
     w.invoke_remember_settings();
 }
 
@@ -275,7 +279,11 @@ pub fn action(w: &MainWindow, q: &Queue, cmd: Command) {
         match page {
             0 => Preview,
             3 => History,
-            4 => return,
+            4 => {
+                #[cfg(windows)]
+                w.set_protocol_conflict(desktop::protocol_conflict());
+                return;
+            }
             crate::calendar::PAGE => Calendar,
             _ => Page,
         }
@@ -283,6 +291,54 @@ pub fn action(w: &MainWindow, q: &Queue, cmd: Command) {
         cmd
     };
     match cmd {
+        ForceProtocol => {
+            #[cfg(windows)]
+            {
+                if w.get_settings_saving() || !desktop::confirm_force_protocol(w) {
+                    return;
+                }
+                w.set_settings_saving(true);
+                q.run(|st| {
+                    let current = st.s.config();
+                    let result = if current.register_protocol {
+                        desktop::force_protocol().map(|()| current)
+                    } else {
+                        st.s.set_config_with(
+                            ConfigPatch {
+                                register_protocol: Some(true),
+                                ..Default::default()
+                            },
+                            desktop::apply_force,
+                        )
+                    };
+                    match result {
+                        Ok(_) => {
+                            let conflict = desktop::protocol_conflict();
+                            ui(&st.w, move |w| {
+                                w.set_protocol(true);
+                                w.set_protocol_conflict(conflict);
+                                w.invoke_remember_protocol();
+                                w.set_settings_saving(false);
+                                w.set_message(if conflict {
+                                    "已注册 duty://，请在 Windows 默认应用设置中确认当前处理程序"
+                                        .into()
+                                } else {
+                                    "duty:// 已由 AutoDuty 接管".into()
+                                });
+                            });
+                        }
+                        Err(error) => {
+                            ui(&st.w, move |w| {
+                                w.set_protocol_conflict(desktop::protocol_conflict());
+                                w.set_settings_saving(false);
+                            });
+                            return Err(error);
+                        }
+                    }
+                    Ok(())
+                });
+            }
+        }
         Quit => {
             let _ = slint::quit_event_loop();
         }
@@ -338,7 +394,13 @@ pub fn action(w: &MainWindow, q: &Queue, cmd: Command) {
                     Ok(config) => config,
                     Err(error) => {
                         if cmd == Settings {
-                            ui(&st.w, |w| w.set_settings_saving(false));
+                            #[cfg(windows)]
+                            let protocol_conflict = desktop::protocol_conflict();
+                            ui(&st.w, move |w| {
+                                w.set_settings_saving(false);
+                                #[cfg(windows)]
+                                w.set_protocol_conflict(protocol_conflict);
+                            });
                         } else {
                             ui(&st.w, |w| w.set_template_saving(false));
                         }
@@ -346,10 +408,14 @@ pub fn action(w: &MainWindow, q: &Queue, cmd: Command) {
                     }
                 };
                 if cmd == Settings {
+                    #[cfg(windows)]
+                    let protocol_conflict = desktop::protocol_conflict();
                     ui(&st.w, move |w| {
                         recipient(&w, &config);
                         w.set_url(config.api_url.into());
                         w.set_hour(config.switch_hour.to_string().into());
+                        #[cfg(windows)]
+                        w.set_protocol_conflict(protocol_conflict);
                         w.invoke_remember_settings();
                         w.set_settings_saving(false);
                     });

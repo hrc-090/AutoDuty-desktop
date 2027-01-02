@@ -13,8 +13,9 @@ public static class AutoDutySmoke {
 }
 $root = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
 $exe = (Resolve-Path 'release/AutoDuty.exe').Path
+$installer = (Resolve-Path 'release/AutoDuty-Setup-x64.exe').Path
 $oldAppData = $env:APPDATA
-$app = $again = $null
+$app = $again = $installCheck = $installed = $null
 $profileDir = Join-Path $root 'com.hrc090.autoduty'
 New-Item -ItemType Directory -Path $profileDir | Out-Null
 try {
@@ -50,9 +51,46 @@ try {
              ![AutoDutySmoke]::IsIconic($app.MainWindowHandle))
     $foreground = [AutoDutySmoke]::GetForegroundWindow() -eq $app.MainWindowHandle
     Write-Host "Window, local profile and second launch restore passed. Foreground observed = $foreground"
+
+    $installDir = Join-Path $root 'Custom AutoDuty Install'
+    $installArguments = '/S /D=' + $installDir
+    $installCheck = Start-Process $installer -ArgumentList $installArguments -Wait -PassThru
+    if ($installCheck.ExitCode -eq 0 -or (Test-Path (Join-Path $installDir 'AutoDuty.exe'))) {
+        throw 'The installer did not stop while AutoDuty was running'
+    }
+    Write-Host 'Installer correctly stopped before replacing the running application.'
+
+    $app.Kill()
+    $app.WaitForExit()
+    $app = $null
+
+    $unregisteredDir = Join-Path $root 'Existing AutoDuty Copy'
+    New-Item -ItemType Directory -Path $unregisteredDir | Out-Null
+    $unregisteredExe = Join-Path $unregisteredDir 'AutoDuty.exe'
+    Set-Content -NoNewline -Path $unregisteredExe -Value 'preserve-unregistered-install'
+    $installCheck = Start-Process $installer -ArgumentList ('/S /D=' + $unregisteredDir) -Wait -PassThru
+    if (!(Test-Path $unregisteredExe) -or
+        (Get-Content -Raw $unregisteredExe) -ne 'preserve-unregistered-install') {
+        throw 'The installer replaced an unregistered application without confirmation'
+    }
+    Write-Host 'Silent installation correctly preserved an unregistered target.'
+
+    $installCheck = Start-Process $installer -ArgumentList $installArguments -Wait -PassThru
+    if ($installCheck.ExitCode -ne 0) { throw "Custom-directory install failed with exit code $($installCheck.ExitCode)" }
+    $installedExe = Join-Path $installDir 'AutoDuty.exe'
+    if (!(Test-Path $installedExe)) { throw 'Custom installation directory was not used' }
+    $installed = Start-Process $installedExe -ArgumentList '--software' -PassThru
+    $deadline = (Get-Date).AddSeconds(35)
+    do {
+        Start-Sleep -Milliseconds 250
+        $installed.Refresh()
+        if ($installed.HasExited) { throw "Custom install startup failed with exit code $($installed.ExitCode)" }
+        if ((Get-Date) -gt $deadline) { throw 'Installed application window did not appear' }
+    } until ($installed.MainWindowTitle -eq 'AutoDuty' -and $installed.Responding)
+    Write-Host 'Custom-directory installation and installed launch passed.'
 } finally {
     $env:APPDATA = $oldAppData
-    foreach ($p in @($again, $app)) {
+    foreach ($p in @($again, $app, $installCheck, $installed)) {
         if ($p -and !$p.HasExited) { $p.Kill(); $p.WaitForExit() }
     }
     Remove-Item -Recurse -Force $root

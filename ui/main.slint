@@ -66,6 +66,7 @@ export component MainWindow inherits Window {
     in-out property <bool> startup;
     in-out property <bool> hidden;
     in-out property <bool> protocol;
+    in-out property <bool> protocol-conflict;
     in-out property <bool> updates;
     in-out property <int> theme;
     private property <Preferences> saved-settings;
@@ -80,6 +81,7 @@ export component MainWindow inherits Window {
     };
     private property <bool> settings-changed: saved-settings != current-settings || url != saved-url;
     public function remember-settings() { saved-settings = current-settings; }
+    public function remember-protocol() { saved-settings.protocol = protocol; }
     function revert-settings() {
         url = saved-url;
         auto-save = saved-settings.auto-save;
@@ -352,6 +354,7 @@ export component MainWindow inherits Window {
                 startup <=> root.startup;
                 hidden <=> root.hidden;
                 protocol <=> root.protocol;
+                protocol-conflict: root.protocol-conflict;
                 updates <=> root.updates;
                 theme <=> root.theme;
                 action(cmd) => { root.action(cmd); }

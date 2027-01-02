@@ -35,10 +35,11 @@ def verify_portable(portable, exe, notice):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"],
-                        default="x86_64-pc-windows-msvc" if os.name == "nt" else "x86_64-pc-windows-gnu")
-    target = parser.parse_args().target
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    if os.name != "nt":
+        sys.exit("Windows distributables must be built on Windows with the MSVC target. "
+                 "Use .github/workflows/native-windows.yml for the release build.")
+    target = "x86_64-pc-windows-msvc"
     os.chdir(Path(__file__).resolve().parent.parent)
     version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     compiler = shutil.which("makensis") or Path(os.environ.get("ProgramFiles(x86)", "")) / "NSIS/makensis.exe"

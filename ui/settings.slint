@@ -35,6 +35,7 @@ export component SettingsPage inherits VerticalLayout {
     in-out property <bool> startup;
     in-out property <bool> hidden;
     in-out property <bool> protocol;
+    in property <bool> protocol-conflict;
     in-out property <bool> updates;
     in-out property <int> theme;
     callback action(Command);
@@ -156,9 +157,21 @@ export component SettingsPage inherits VerticalLayout {
                     HorizontalLayout {
                         height: 36px;
                         Switch { text: "URL 调用"; enabled: !root.saving; checked <=> root.protocol; }
+                        if root.windows-host && root.protocol-conflict: Tool {
+                            text: "强制注册";
+                            primary: true;
+                            enabled: !root.saving;
+                            clicked => { root.action(Command.force-protocol); }
+                        }
                         Hint { text: "允许其他应用通过 duty://send 直接发送已保存的排班。"; horizontal-alignment: right; }
                     }
-                    Hint { text: !root.url-enabled ? "URL 发送已关闭，所有发送入口已暂停。" : "启用后无需二次确认，请仅从可信来源打开链接。"; color: root.protocol ? Style.warning : Style.muted; }
+                    Hint {
+                        text: root.protocol-conflict && root.protocol ? "Windows 当前仍由其他应用处理 duty://，请在默认应用设置中选择 AutoDuty。"
+                            : root.protocol-conflict ? "检测到 duty:// 已由其他应用注册，可强制接管。"
+                            : !root.url-enabled ? "URL 发送已关闭，所有发送入口已暂停。"
+                            : "启用后无需二次确认，请仅从可信来源打开链接。";
+                        color: root.protocol-conflict ? Style.warning : root.protocol ? Style.warning : Style.muted;
+                    }
                 }
             }
             Panel {

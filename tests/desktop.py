@@ -413,9 +413,7 @@ def exercise(binary, home, url, size):
         reopened.close()
     finally:
         reopened.cleanup()
-    log = (home / "Desktop" / "AutoDuty.log").read_text(encoding="utf-8")
-    assert "启动 AutoDuty" in log and "进程结束" in log
-    assert all(private not in log for private in ["张三", "示例甲", "127.0.0.1", "test%2Bvalue", BODY])
+    assert not (home / "Desktop" / "AutoDuty.log").exists()
 
 
 def arguments(doc, *, large=False):

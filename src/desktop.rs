@@ -19,7 +19,7 @@ use windows::{
     },
     core::{HSTRING, PCWSTR, PWSTR, w},
 };
-use windows_registry::CURRENT_USER;
+use windows_registry::{CLASSES_ROOT, CURRENT_USER, Key, Type};
 
 static HANDLE_ID: AtomicIsize = AtomicIsize::new(0);
 static TRAY_READY: AtomicBool = AtomicBool::new(false);
@@ -73,7 +73,205 @@ pub fn instance(dir: &Path) -> Result<Option<File>> {
         Err(e) => Err(err(e)),
     }
 }
-fn registry(protocol: bool, enabled: bool) -> Result<()> {
+const PROTOCOL_BACKUP: &str = r"Software\AutoDuty\ProtocolBackup";
+
+fn protocol_command(root: &Key) -> Option<String> {
+    let duty = root.open("duty").ok()?;
+    let shell = duty.open("shell").ok();
+    let verb = shell
+        .as_ref()
+        .and_then(|key| key.get_string("").ok())
+        .filter(|verb| !verb.is_empty())
+        .unwrap_or_else(|| "open".into());
+    duty.open(format!(r"shell\{verb}\command"))
+        .and_then(|key| key.get_string(""))
+        .ok()
+}
+
+fn protocol_executable() -> Option<String> {
+    let mut length = 0;
+    unsafe {
+        let _ = AssocQueryStringW(
+            ASSOCF_IS_PROTOCOL,
+            ASSOCSTR_EXECUTABLE,
+            w!("duty"),
+            PCWSTR::null(),
+            None,
+            &mut length,
+        );
+    }
+    if length == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u16; length as usize];
+    unsafe {
+        if AssocQueryStringW(
+            ASSOCF_IS_PROTOCOL,
+            ASSOCSTR_EXECUTABLE,
+            w!("duty"),
+            PCWSTR::null(),
+            Some(PWSTR(buffer.as_mut_ptr())),
+            &mut length,
+        )
+        .is_err()
+        {
+            return None;
+        }
+    }
+    let end = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+    Some(String::from_utf16_lossy(&buffer[..end]))
+}
+
+fn same_executable(left: &str, right: &str) -> bool {
+    left.trim_matches('"')
+        .replace('/', "\\")
+        .eq_ignore_ascii_case(&right.trim_matches('"').replace('/', "\\"))
+}
+
+pub fn protocol_conflict() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    if let Some(handler) = protocol_executable() {
+        return !same_executable(&handler, &exe.to_string_lossy());
+    }
+    let expected = format!("\"{}\" \"%1\"", exe.display());
+    CLASSES_ROOT.open("duty").is_ok()
+        && protocol_command(CLASSES_ROOT).as_deref() != Some(expected.as_str())
+}
+
+fn snapshot_value(
+    backup: &Key,
+    label: &str,
+    source: Option<&Key>,
+    source_name: &str,
+) -> Result<()> {
+    let value = source
+        .and_then(|key| key.get_value(source_name).ok())
+        .and_then(|value| {
+            let ty = value.ty();
+            String::try_from(value).ok().map(|value| (value, ty))
+        });
+    backup
+        .set_u32(format!("{label}Present"), u32::from(value.is_some()))
+        .map_err(err)?;
+    if let Some((value, ty)) = value {
+        backup.set_string(label, value).map_err(err)?;
+        let value_type = if ty == Type::ExpandString {
+            "ExpandString"
+        } else {
+            "String"
+        };
+        backup
+            .set_string(format!("{label}Type"), value_type)
+            .map_err(err)?;
+    }
+    Ok(())
+}
+
+fn backup_user_protocol(classes: &Key) -> Result<()> {
+    let active_backup = CURRENT_USER
+        .open(PROTOCOL_BACKUP)
+        .and_then(|key| key.get_u32("Active"))
+        .ok()
+        == Some(1);
+    if active_backup {
+        let exe = std::env::current_exe().map_err(err)?;
+        let expected = format!("\"{}\" \"%1\"", exe.display());
+        if protocol_command(classes).as_deref() == Some(expected.as_str()) {
+            return Ok(());
+        }
+        CURRENT_USER.remove_tree(PROTOCOL_BACKUP).map_err(err)?;
+    }
+    let backup = CURRENT_USER.create(PROTOCOL_BACKUP).map_err(err)?;
+    let duty = classes.open("duty").ok();
+    let shell = duty.as_ref().and_then(|key| key.open("shell").ok());
+    let open = shell.as_ref().and_then(|key| key.open("open").ok());
+    let command = duty
+        .as_ref()
+        .and_then(|key| key.open(r"shell\open\command").ok());
+    backup
+        .set_u32("HadUserKey", u32::from(duty.is_some()))
+        .map_err(err)?;
+    backup
+        .set_u32("HadShellKey", u32::from(shell.is_some()))
+        .map_err(err)?;
+    backup
+        .set_u32("HadOpenKey", u32::from(open.is_some()))
+        .map_err(err)?;
+    backup
+        .set_u32("HadCommandKey", u32::from(command.is_some()))
+        .map_err(err)?;
+    snapshot_value(&backup, "Description", duty.as_ref(), "")?;
+    snapshot_value(&backup, "Verb", shell.as_ref(), "")?;
+    snapshot_value(&backup, "UrlProtocol", duty.as_ref(), "URL Protocol")?;
+    snapshot_value(&backup, "Command", command.as_ref(), "")?;
+    snapshot_value(
+        &backup,
+        "DelegateExecute",
+        command.as_ref(),
+        "DelegateExecute",
+    )?;
+    backup.set_u32("Active", 1).map_err(err)?;
+    Ok(())
+}
+
+fn restore_value(backup: &Key, target: &Key, label: &str, target_name: &str) -> Result<()> {
+    if backup.get_u32(format!("{label}Present")).ok() == Some(1) {
+        let value = backup.get_string(label).map_err(err)?;
+        if backup
+            .get_string(format!("{label}Type"))
+            .is_ok_and(|kind| kind == "ExpandString")
+        {
+            target.set_expand_string(target_name, value).map_err(err)?;
+        } else {
+            target.set_string(target_name, value).map_err(err)?;
+        }
+    } else {
+        let _ = target.remove_value(target_name);
+    }
+    Ok(())
+}
+
+fn restore_user_protocol(classes: &Key) -> Result<bool> {
+    let Ok(backup) = CURRENT_USER.open(PROTOCOL_BACKUP) else {
+        return Ok(false);
+    };
+    if backup.get_u32("Active").ok() != Some(1) {
+        return Ok(false);
+    }
+    if backup.get_u32("HadUserKey").ok() != Some(1) {
+        let _ = classes.remove_tree("duty");
+        let _ = CURRENT_USER.remove_tree(PROTOCOL_BACKUP);
+        return Ok(true);
+    }
+
+    let duty = classes.create("duty").map_err(err)?;
+    let shell = duty.create("shell").map_err(err)?;
+    let _open = shell.create("open").map_err(err)?;
+    let command = duty.create(r"shell\open\command").map_err(err)?;
+    restore_value(&backup, &duty, "Description", "")?;
+    restore_value(&backup, &shell, "Verb", "")?;
+    restore_value(&backup, &duty, "UrlProtocol", "URL Protocol")?;
+    restore_value(&backup, &command, "Command", "")?;
+    restore_value(&backup, &command, "DelegateExecute", "DelegateExecute")?;
+    if backup.get_u32("HadCommandKey").ok() != Some(1) {
+        let _ = duty.remove_tree(r"shell\open\command");
+    }
+    if backup.get_u32("HadOpenKey").ok() != Some(1) {
+        let _ = duty.remove_tree(r"shell\open");
+    }
+    if backup.get_u32("HadShellKey").ok() != Some(1) {
+        let _ = duty.remove_tree("shell");
+    }
+    let _ = CURRENT_USER.remove_tree(PROTOCOL_BACKUP);
+    Ok(true)
+}
+
+fn registry(protocol: bool, enabled: bool, force: bool) -> Result<()> {
     let exe = std::env::current_exe().map_err(err)?;
     if !protocol {
         let run = CURRENT_USER
@@ -84,26 +282,28 @@ fn registry(protocol: bool, enabled: bool) -> Result<()> {
     }
     let classes = CURRENT_USER.create(r"Software\Classes").map_err(err)?;
     let cmd = format!("\"{}\" \"%1\"", exe.display());
-    if let Ok(key) = classes.open("duty")
-        && key
-            .open(r"shell\open\command")
-            .and_then(|k| k.get_string(""))
-            .ok()
-            .as_ref()
-            != Some(&cmd)
-    {
-        return Err("duty:// 已由其他程序注册，请先在原程序中关闭".into());
-    }
     if enabled {
+        if protocol_conflict() && !force {
+            return Err("duty:// 已由其他程序注册，请使用“强制注册”按钮接管".into());
+        }
+        if force {
+            backup_user_protocol(&classes)?;
+        }
         let key = classes.create("duty").map_err(err)?;
         key.set_string("", "URL:AutoDuty").map_err(err)?;
         key.set_string("URL Protocol", "").map_err(err)?;
-        key.create(r"shell\open\command")
-            .and_then(|k| k.set_string("", cmd))
+        key.create("shell")
+            .and_then(|shell| shell.set_string("", "open"))
             .map_err(err)?;
-    } else if classes.open("duty").is_ok() {
-        classes.remove_tree("duty").map_err(err)?
+        let command = key.create(r"shell\open\command").map_err(err)?;
+        let _ = command.remove_value("DelegateExecute");
+        command.set_string("", cmd).map_err(err)?;
+    } else if protocol_command(&classes).as_deref() == Some(cmd.as_str())
+        && !restore_user_protocol(&classes)?
+    {
+        classes.remove_tree("duty").map_err(err)?;
     }
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     Ok(())
 }
 
@@ -130,19 +330,54 @@ fn set_startup(run: &windows_registry::Key, cmd: &str, enabled: bool) -> Result<
     Ok(())
 }
 pub fn apply(old: &Config, new: &Config) -> Result<()> {
+    apply_with_force(old, new, false)
+}
+
+pub fn apply_force(old: &Config, new: &Config) -> Result<()> {
+    apply_with_force(old, new, true)
+}
+
+pub fn force_protocol() -> Result<()> {
+    registry(true, true, true)
+}
+
+fn apply_with_force(old: &Config, new: &Config, force: bool) -> Result<()> {
     let change = old.auto_start != new.auto_start;
     if change {
-        registry(false, new.auto_start)?
+        registry(false, new.auto_start, false)?
     }
-    if old.register_protocol != new.register_protocol
-        && let Err(e) = registry(true, new.register_protocol)
+    if (old.register_protocol != new.register_protocol || (force && new.register_protocol))
+        && let Err(e) = registry(true, new.register_protocol, force && new.register_protocol)
     {
         if change {
-            registry(false, old.auto_start)?
+            registry(false, old.auto_start, false)?
         }
         return Err(e);
     }
     Ok(())
+}
+
+pub fn confirm_force_protocol(w: &crate::MainWindow) -> bool {
+    let text = HSTRING::from(
+        "强制注册会让 duty:// 链接由 AutoDuty 打开，并覆盖当前用户的协议设置。打开 duty://send 后，AutoDuty 会按已保存的排班直接发送，不会再弹出预览确认。Windows 默认应用设置仍可能优先，请在系统设置中选择 AutoDuty。\n\n继续接管吗？",
+    );
+    let parent = w
+        .window()
+        .window_handle()
+        .window_handle()
+        .ok()
+        .and_then(|handle| match handle.as_raw() {
+            RawWindowHandle::Win32(raw) => Some(HWND(raw.hwnd.get() as _)),
+            _ => None,
+        });
+    unsafe {
+        MessageBoxW(
+            parent,
+            &text,
+            w!("AutoDuty"),
+            MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2,
+        ) == IDYES
+    }
 }
 pub fn pick(save_as: Option<&str>) -> Result<Option<PathBuf>> {
     use std::os::windows::ffi::OsStringExt;
@@ -330,9 +565,7 @@ fn launch(source: Option<Source>) {
             rt.spawn_blocking(move || deliver(s, w, None, src));
         } else {
             ui(w, |w| {
-                crate::log_file("请求恢复主窗口");
                 if let Err(e) = w.show() {
-                    crate::log_file(format!("恢复主窗口失败：{e}"));
                     error(&format!("无法恢复主窗口：{e}"));
                     return;
                 }
@@ -465,13 +698,10 @@ fn add_icon(h: HWND) -> Result<()> {
 fn register_icon(h: HWND) {
     let result = add_icon(h);
     TRAY_READY.store(result.is_ok(), Ordering::Release);
-    if let Err(e) = result {
-        crate::log_file(format!("系统托盘不可用：{e}"));
-        if let Some((_, w, _)) = APP.get() {
-            crate::message(w, "系统托盘不可用，关闭窗口将退出程序");
-        }
-    } else {
-        crate::log_file("系统托盘已就绪");
+    if result.is_err()
+        && let Some((_, w, _)) = APP.get()
+    {
+        crate::message(w, "系统托盘不可用，关闭窗口将退出程序");
     }
 }
 

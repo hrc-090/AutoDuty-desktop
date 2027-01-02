@@ -1,17 +1,17 @@
 # ![AutoDuty](icons/icon-48.png) AutoDuty 原生桌面版
 
-AutoDuty 用 Excel 管理值日安排。可以在日历中补排一天，也可以按交接日批量排班，核对后复制消息、发送通知或导出可打印的月表。当前正式版为 [2.1.0](https://github.com/hrc-090/AutoDuty-desktop/releases/tag/v2.1.0)，开发分支为 `refactor/rust-native`。
+AutoDuty 用 Excel 管理值日安排。可以在日历中补排一天，也可以按交接日批量排班，核对后复制消息、发送通知或导出可打印的月表。当前正式版为 [2.1.1](https://github.com/hrc-090/AutoDuty-desktop/releases/tag/v2.1.1)，开发分支为 `refactor/rust-native`。
 
 ## 在 Windows x64 上使用
 
-- 安装版运行 `AutoDuty-Setup-x64.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\AutoDutyNative`。从 2.1 测试版升级时，请退出程序后再覆盖安装。新版快捷方式显示为「AutoDuty 原生版」。显示异常时，可从开始菜单选择「AutoDuty 软件渲染模式」。
+- 安装版运行 `AutoDuty-Setup-x64.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\AutoDutyNative`。安装时可在目录页自选位置。使用默认位置时，安装程序会检查已登记的安装位置，并沿用 AutoDuty 1.x 或 2.x 的旧路径。确认升级后会运行旧版自带的卸载程序。发现其他目录还有旧版时会列出路径并提示卸载，安装程序不会自行删除这些副本。目标目录若有未登记的 AutoDuty 程序，安装器会先询问是否覆盖。如果 AutoDuty 仍在运行，安装器会提示先保存编辑并从托盘退出，随后点击「重试」继续。新版快捷方式显示为「AutoDuty 原生版」。显示异常时，可从开始菜单选择「AutoDuty 软件渲染模式」。
 - 便携版先把 `AutoDuty-Portable-x64.zip` 解压到固定目录，再运行 `AutoDuty.exe`。也可用 `AutoDuty.exe --software` 启动。用便携版注册开机启动或协议后，请先关闭这些选项再移动程序。
 - 两种版本共用 `%APPDATA%\com.hrc090.autoduty`。升级前请退出托盘中的旧程序，保存或归档草稿，再复制整个数据目录备份。卸载安装版会保留数据。退回旧版前请先处理草稿，旧版可能无法读取新的撤销和重做记录。
 - 新用户首次启动会看到示例表，自动发送默认关闭。仅在新目录中没有配置、工作簿和历史时尝试从 `%APPDATA%\AutoDuty` 迁移 1.x。原文件保留，迁移不会自动启用后台操作。
 
 ## 在 Linux x86-64 上使用
 
-在 Debian 12 的图形桌面中，下载后运行 `sudo apt install ./autoduty-2.1.0-amd64.deb`，再从应用菜单打开 AutoDuty。免安装包解压后运行 `./AutoDuty/autoduty`。两种方式均需 X11 或 XWayland。同一数据目录只运行一个实例，Linux 下关闭窗口会退出。安装、依赖、数据备份、卸载和平台差异见 [Linux 使用说明](README-Linux.md)。
+在 Debian 12 的图形桌面中，下载后运行 `sudo apt install ./autoduty-2.1.1-amd64.deb`，再从应用菜单打开 AutoDuty。免安装包解压后运行 `./AutoDuty/autoduty`。两种方式均需 X11 或 XWayland。同一数据目录只运行一个实例，Linux 下关闭窗口会退出。安装、依赖、数据备份、卸载和平台差异见 [Linux 使用说明](README-Linux.md)。
 
 ## 第一次排班
 
@@ -68,7 +68,7 @@ AutoDuty 用 Excel 管理值日安排。可以在日历中补排一天，也可�
 | 开机时隐藏到托盘 | 关 | Windows 开机自启时隐藏主窗口 |
 | 关闭窗口时收起到托盘 | 开 | Windows 托盘可用时，关窗后继续运行。关闭此项后关窗即退出 |
 
-「URL 调用」默认关闭。开启后，打开 `duty://send` 或 `duty://send/` 会直接按自动日期和已保存模板发送。该操作不显示手动预览确认框，请仅在需要外部快捷方式时启用。托盘「立即发送」会单独询问确认，默认选中「否」。
+「URL 调用」默认关闭。开启后，打开 `duty://send` 或 `duty://send/` 会直接按自动日期和已保存模板发送。该操作不显示手动预览确认框，请仅在需要外部快捷方式时启用。如果 Windows 检测到 `duty://` 已由其他程序注册，设置页会显示「强制注册」按钮。确认后 AutoDuty 接管当前用户的协议项，并在关闭注册或卸载时恢复原来的用户级信息。如果 Windows 仍使用原程序打开链接，请在系统「默认应用」设置中将 `duty` 关联到 AutoDuty。托盘「立即发送」会单独询问确认，默认选中「否」。
 
 ## 应用图标
 
@@ -85,12 +85,10 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked --release
 ```
 
-Windows x64 打包使用 MSVC、Python 3.11+ 和 NSIS 3，运行 `python packaging/windows.py`，然后在干净的 Windows 环境用 PowerShell 7 运行 `./packaging/smoke.ps1`。Linux 交叉编译使用 Rust 的 `x86_64-pc-windows-gnu` 目标、MinGW-w64 和 NSIS，运行 `python3 packaging/windows.py --target x86_64-pc-windows-gnu`。结果在 `release/`，包含第三方声明与校验清单。对外发布时请保留字体、Lucide 和 Slint 许可声明，并在发布页提供 Slint 署名。
+Windows x64 分发包必须使用 Windows 上的 MSVC 工具链构建。安装 Python 3.11+ 和 NSIS 3，运行 `python packaging/windows.py`，然后在干净的 Windows 环境用 PowerShell 7 运行 `./packaging/smoke.ps1`。Linux 上可继续用 `x86_64-pc-windows-gnu` 做编译和 Clippy 检查，但该目标不生成 Windows 分发包。结果在 `release/`，包含第三方声明与校验清单。对外发布时请保留字体、Lucide 和 Slint 许可声明，并在发布页提供 Slint 署名。
 
 在 Debian 12 amd64 上打包 Linux 原生版需安装 Rust、Python 3.11+、build-essential、pkg-config、libssl-dev、libfontconfig1-dev、dpkg-dev 和 xz-utils。运行 `python3 packaging/linux.py` 生成 .deb、.tar.gz 和 SHA-256 清单。脚本会比对两个包内的文件和权限。发布文件位于 `release/linux/`，运行 `(cd release/linux && sha256sum -c SHA256SUMS.txt)` 可复核。
 
 Linux 窗口测试需要 X11、Xvfb、xauth、dbus-run-session、gdbus、gio、AT-SPI、Python 3、pyatspi、PyGObject、xdotool 和 xclip。运行 `bash tests/gui.sh` 测试三种窗口尺寸，或运行 `bash tests/gui.sh target/release/autoduty 1020x700` 单测一种尺寸。测试使用临时工作簿和本机回环接收器。运行 `bash tests/linux_package.sh` 可在临时目录中解开两种 Linux 包，核对内容并对包内程序运行窗口测试。实际使用 Linux 文件选择器需 zenity 或 kdialog。
 
-## 启动诊断
-
-程序在当前用户桌面追加 UTF-8 日志 `AutoDuty.log`。排查时查找最后一次启动及其后的记录。若系统在进入主函数前阻止运行，或桌面不可写，可能没有日志。测试范围见 [功能测试记录](TEST_REPORT.md) 和 [性能验证记录](PERFORMANCE_REPORT.md)。
+应用不会在桌面创建 `AutoDuty.log`。测试范围见 [功能测试记录](TEST_REPORT.md) 和 [性能验证记录](PERFORMANCE_REPORT.md)。

@@ -1,4 +1,6 @@
-AutoDuty 2.1.0 正式版支持 Windows x64 和 Linux x86-64。新版界面使用 Rust 和 Slint 构建，无需安装 WebView2。
+AutoDuty 2.1.1 修复版支持 Windows x64 和 Linux x86-64。新版界面使用 Rust 和 Slint 构建，无需安装 WebView2。
+
+本版改进 Windows 安装器，可自选安装目录，默认沿用已发现的旧版路径。安装器会列出其他旧版副本；覆盖未登记目录前先确认，并在发现程序仍运行时提示保存、退出后重试。系统设置增加 duty:// 强制注册按钮，接管前备份原用户级协议设置，并在关闭注册或卸载时按条件恢复。应用不再在桌面写入 AutoDuty.log。Windows 分发包由 Windows/MSVC 工具链构建。
 
 **升级前请退出旧版（包括托盘），备份数据目录和 Excel 原件。**
 
@@ -13,12 +15,12 @@ AutoDuty 2.1.0 正式版支持 Windows x64 和 Linux x86-64。新版界面使用
 
 | 平台 | 文件 | 使用方式 |
 | --- | --- | --- |
-| Windows x64 | [AutoDuty-Setup-x64.exe](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.0/AutoDuty-Setup-x64.exe) | 运行安装程序，安装到当前用户目录 |
-| Windows x64 免安装 | [AutoDuty-Portable-x64.zip](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.0/AutoDuty-Portable-x64.zip) | 完整解压后运行 `AutoDuty.exe` |
-| Debian 12 amd64 | [autoduty-2.1.0-amd64.deb](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.0/autoduty-2.1.0-amd64.deb) | 在下载目录运行 `sudo apt install ./autoduty-2.1.0-amd64.deb` |
-| Linux x86-64 免安装 | [AutoDuty-2.1.0-linux-x86_64.tar.gz](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.0/AutoDuty-2.1.0-linux-x86_64.tar.gz) | 解压后运行 `./AutoDuty/autoduty` |
+| Windows x64 | [AutoDuty-Setup-x64.exe](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.1/AutoDuty-Setup-x64.exe) | 运行安装程序，安装到当前用户目录 |
+| Windows x64 免安装 | [AutoDuty-Portable-x64.zip](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.1/AutoDuty-Portable-x64.zip) | 完整解压后运行 `AutoDuty.exe` |
+| Debian 12 amd64 | [autoduty-2.1.1-amd64.deb](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.1/autoduty-2.1.1-amd64.deb) | 在下载目录运行 `sudo apt install ./autoduty-2.1.1-amd64.deb` |
+| Linux x86-64 免安装 | [AutoDuty-2.1.1-linux-x86_64.tar.gz](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.1/AutoDuty-2.1.1-linux-x86_64.tar.gz) | 解压后运行 `./AutoDuty/autoduty` |
 
-Linux 需要 X11 或 XWayland，关闭窗口即退出。详见 [Linux 使用说明](https://github.com/hrc-090/AutoDuty-desktop/blob/v2.1.0/README-Linux.md)。Windows 安装包未签名。可用 [SHA256SUMS.txt](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.0/SHA256SUMS.txt) 校验本页上传的安装包、免安装包、图标和源码压缩包。
+Linux 需要 X11 或 XWayland，关闭窗口即退出。详见 [Linux 使用说明](https://github.com/hrc-090/AutoDuty-desktop/blob/v2.1.1/README-Linux.md)。Windows 安装包未签名。可用 [SHA256SUMS.txt](https://github.com/hrc-090/AutoDuty-desktop/releases/download/v2.1.1/SHA256SUMS.txt) 校验本页上传的安装包、免安装包、图标和源码压缩包。
 
 ## 升级与使用提醒
 
@@ -28,6 +30,6 @@ Linux 需要 X11 或 XWayland，关闭窗口即退出。详见 [Linux 使用说�
 - **仅处理 Excel 第一张工作表的值。** 保存会重建工作簿，公式、样式和其他工作表不会保留。修改前自动备份，每种表保留最近 5 份。
 - 开机自启、定时发送和 URL 调用默认关闭。启用 URL 调用和 URL 发送后，打开 `duty://send` 会直接发送，请只打开可信来源的链接。
 
-[使用指南](https://github.com/hrc-090/AutoDuty-desktop/blob/v2.1.0/README.md) · [测试记录](https://github.com/hrc-090/AutoDuty-desktop/blob/v2.1.0/TEST_REPORT.md)
+[使用指南](https://github.com/hrc-090/AutoDuty-desktop/blob/v2.1.1/README.md) · [测试记录](https://github.com/hrc-090/AutoDuty-desktop/blob/v2.1.1/TEST_REPORT.md)
 
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev/)

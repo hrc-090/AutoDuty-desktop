@@ -1,5 +1,21 @@
 # AutoDuty 功能测试记录
 
+## Windows 协议注册、安装路径和桌面日志调整
+
+- Windows 设置页进入时会重新检查 `duty://`，并通过 Windows Shell 查询有效处理程序。检测到其他程序后显示「强制注册」，再次确认后接管当前用户的协议键。备份记录描述、URL Protocol、命令、DelegateExecute、字符串类型和原 shell 子键形状。用户关闭注册或卸载时，若有效处理程序仍属于 AutoDuty，就恢复原注册；若用户已另选处理程序，则保留新选择。
+- NSIS 安装器沿用已登记的 AutoDuty 安装目录，覆盖 1.x electron-builder 卸载项、2.0 Tauri 带引号的路径和原生版登记项。检测其他安装时扫描用户级、系统级卸载项及常见目录，发现多个副本会列出路径提示卸载。系统级安装只提示处理，因为当前安装器按用户权限运行。
+- NSIS 3.08 完整安装脚本在本机编译通过。Wine 11 隔离前缀验证 Electron 1.0.6 的卸载 GUID、带空格并加引号的安装路径、旧卸载器调用和原目录安装。另以 2.0.0 的注册格式测试了带引号的 `%LOCALAPPDATA%\AutoDuty` 路径，并重复安装验证原生版 `InstallLocation` 被沿用。旧卸载后共享数据标记保留，另一个已登记副本仍在并进入重复安装提示列表。
+- Wine 中测试了 `REG_EXPAND_SZ` 命令、`DelegateExecute` 和非默认 `launch` 动作的恢复，卸载后类型与命令恢复，接管时新增的 `open` 子键被移除。Linux 三种窗口尺寸共 24 组 GUI 回归通过，确认不再创建桌面 `AutoDuty.log`。Rust 工作区 62 项测试、格式检查、Linux Clippy、Windows GNU Clippy 与交叉构建通过。当前机器没有执行 Windows MSVC 构建或原生 Windows 默认应用交互验证。强制注册后的 Windows `UserChoice` 行为仍需真机确认。
+- 安装器增加目标目录选择页。默认安装位置会沿用当前原生版或已登记的用户级旧版目录，选择其他路径时保留用户选择，并提示其他目录中的副本。未登记的目标目录已存在 AutoDuty 可执行文件时，会要求确认覆盖。开始覆盖前会枚举当前 Windows 会话中的 `AutoDuty.exe`。检测到运行实例时提示保存并退出，退出后可点「重试」继续，取消则放弃安装。已增加 Windows CI 冒烟步骤，验证运行期间安装被拦截、未登记目录不会在静默模式下被覆盖、退出后可安装到带空格的自选路径并启动。本机没有 Windows/MSVC 环境，尚未执行该新冒烟步骤。
+
+## 2.1.0 Windows 启动崩溃调查与打包修正
+
+2027 年 1 月 1 日，用户实测 2.1.0 安装版在正常启动和 `--software` 下都以 `0xC0000005` 退出，Windows 事件记录的故障偏移为 `0x11f17a6`，且没有生成应用启动日志。对正式 GNU 构建的指令反汇编及符号映射显示，该地址位于 `std::rt::lang_start_internal` 的 TLS 读取，发生在应用 `main()` 和日志初始化之前。Wine 能启动 GNU 包不能排除原生 Windows 上的此故障。
+
+- 修正 `packaging/windows.py`，只允许在 Windows 上用 `x86_64-pc-windows-msvc` 构建 Windows 分发包。Linux 仍可使用 GNU 目标做编译和 Clippy 检查，但打包入口会明确拒绝，避免意外将该构建发布。
+- 同一源码提交 `8bb349e` 的 Windows MSVC CI 已通过 Rust 检查、打包和启动恢复冒烟测试，运行记录为 [52920144671](https://github.com/hrc-090/AutoDuty-desktop/actions/runs/52920144671)。其 CI 主程序、安装包、便携包和声明文件已从本地留存的工件按 `SHA256SUMS.txt` 全项复核。可在 `/mnt/data/AutoDuty-2.1.0-MSVC-test/` 找到用于故障机验证的安装包和便携包。
+- 本机 Linux 无法执行原生 MSVC 打包，因此本次修改后的完整打包仍应由 Windows CI 执行。MSVC 工件能否修复用户电脑上的启动问题，最终仍需在该 Windows 设备上确认。没有修改或迁移用户数据，也没有发布新版本。
+
 ## 2.1.0-beta.4 应用图标
 
 2026 年 12 月 31 日，基于下方 beta.3 工作区。仅使用隔离目录和虚构数据。Rust 工作区 63 项测试通过，格式检查、Linux 与 Windows GNU 全目标 Clippy 通过。
@@ -94,11 +110,10 @@ cargo build --release --locked --offline
 bash tests/gui.sh
 python3 packaging/linux.py
 bash tests/linux_package.sh
-python3 packaging/windows.py --target x86_64-pc-windows-gnu
 (cd release && sha256sum -c SHA256SUMS.txt)
 ```
 
-离线命令需要本机已缓存锁定依赖。Wine 检查使用本次隔离环境的临时脚本。仓库内的 packaging/smoke.ps1 供干净 Windows 环境执行，范围仅含启动、临时配置、窗口响应、最小化和二次启动恢复。
+离线命令需要本机已缓存锁定依赖。Windows 分发打包由 Windows MSVC 工作流执行，Linux GNU 目标只用于编译与 Clippy 检查。Wine 检查使用本次隔离环境的临时脚本。仓库内的 packaging/smoke.ps1 供干净 Windows 环境执行，范围仅含启动、临时配置、窗口响应、最小化和二次启动恢复。
 
 ## 真机待验与历史基线
 

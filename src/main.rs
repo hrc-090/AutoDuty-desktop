@@ -11,7 +11,6 @@ mod desktop;
 mod editor;
 mod fonts;
 mod grid;
-mod log;
 mod monitor;
 mod review;
 
@@ -20,7 +19,6 @@ use autoduty_core::{Kind, Result, Service};
 use dashboard::deliver;
 use dashboard::{action, configure};
 use grid::{Grid, err};
-use log::log_file;
 use monitor::{background, watch};
 use slint::{ComponentHandle, ModelRc, VecModel, Weak};
 use std::{
@@ -74,13 +72,10 @@ fn data_dir() -> Result<PathBuf> {
     Ok(PathBuf::from(base).join("com.hrc090.autoduty"))
 }
 fn start() -> Result<()> {
-    log_file("启动开始");
     tracing_subscriber::fmt().with_ansi(false).init();
-    let dir = data_dir().inspect_err(|e| log_file(format!("数据目录失败：{e}")))?;
-    log_file("检查单实例状态");
+    let dir = data_dir()?;
     #[cfg(any(windows, target_os = "linux"))]
     let Some(instance) = desktop::instance(&dir)? else {
-        log_file("已有实例，当前进程退出");
         return Ok(());
     };
     #[cfg(target_os = "linux")]
@@ -92,11 +87,6 @@ fn start() -> Result<()> {
         .is_some_and(|a| a == "--software");
     #[cfg(windows)]
     let safe = safe || (std::env::var_os("SLINT_BACKEND").is_none() && desktop::remote_or_basic());
-    log_file(if safe {
-        "请求软件渲染"
-    } else {
-        "使用默认渲染配置"
-    });
     fonts::install()?;
     if safe {
         slint::BackendSelector::new()
@@ -105,18 +95,12 @@ fn start() -> Result<()> {
             .select()
             .map_err(err)?;
     }
-    log_file("初始化运行时");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_time()
         .build()
         .map_err(err)?;
-    log_file("创建 Slint 主窗口");
-    let window = MainWindow::new().map_err(|e| {
-        log_file(format!("创建主窗口失败：{e}"));
-        err(e)
-    })?;
-    log_file("Slint 主窗口已创建");
+    let window = MainWindow::new().map_err(err)?;
     let weak = window.as_weak();
     let (tx, rx) = mpsc::channel::<Option<Job>>();
     let q = Queue(tx);
@@ -161,12 +145,7 @@ fn start() -> Result<()> {
         let _guard = handle.enter();
         #[cfg(windows)]
         let migration = autoduty_core::migrate_v1(&dir.with_file_name("AutoDuty"), &dir);
-        log_file("打开业务服务");
-        let s = Arc::new(
-            Service::new(dir.clone())
-                .inspect_err(|e| log_file(format!("打开业务服务失败：{e}")))?,
-        );
-        log_file("业务服务已打开");
+        let s = Arc::new(Service::new(dir.clone())?);
         let mut st = State {
             s: s.clone(),
             grid: None,
@@ -181,7 +160,6 @@ fn start() -> Result<()> {
             .and_then(|v| serde_json::from_slice::<[i32; 4]>(&v).ok());
         #[cfg(windows)]
         let hidden = desktop::install(s.clone(), weak.clone()).unwrap_or_else(|e| {
-            log_file(format!("托盘初始化失败：{e}"));
             message(&weak, format!("系统托盘不可用，关闭窗口将退出程序。{e}"));
             false
         });
@@ -201,12 +179,8 @@ fn start() -> Result<()> {
                     .set_size(slint::PhysicalSize::new(a as u32, b as u32));
                 w.window().set_position(slint::PhysicalPosition::new(x, y));
             }
-            if hidden {
-                log_file("按启动参数隐藏至托盘");
-            } else {
-                log_file("请求显示主窗口");
+            if !hidden {
                 if let Err(e) = w.show() {
-                    log_file(format!("显示主窗口失败：{e}"));
                     #[cfg(windows)]
                     desktop::error(&format!(
                         "无法显示主窗口：{e}。请尝试开始菜单中的软件渲染模式。"
@@ -217,7 +191,6 @@ fn start() -> Result<()> {
                 }
                 #[cfg(windows)]
                 desktop::window_shown(&w, false);
-                log_file("主窗口显示调用成功");
                 w.invoke_action(Command::Preview);
             }
             #[cfg(windows)]
@@ -258,7 +231,6 @@ fn start() -> Result<()> {
             .join()
             .unwrap_or_else(|_| Err("工作线程异常退出".into()));
         if let Err(e) = &result {
-            log_file(format!("后台线程失败：{e}"));
             message(&w, e.clone());
             let _ = slint::quit_event_loop();
         }
@@ -286,24 +258,19 @@ fn fs_write(path: &std::path::Path, v: [i32; 4]) -> Result<()> {
     std::fs::write(path, serde_json::to_vec(&v).map_err(err)?).map_err(err)
 }
 fn main() {
-    log_file(concat!("启动 AutoDuty ", env!("CARGO_PKG_VERSION")));
     #[cfg(windows)]
     std::panic::set_hook(Box::new(|info| {
         let location = info
             .location()
             .map(|l| format!("{}:{}", l.file(), l.line()))
             .unwrap_or_default();
-        log_file(format!("程序异常：{location}"));
         desktop::error(&format!(
             "程序发生异常 {location}。请尝试开始菜单中的软件渲染模式。"
         ));
     }));
     if let Err(e) = start() {
-        log_file(format!("启动失败：{e}"));
         eprintln!("{e}");
         #[cfg(windows)]
         desktop::error(&e);
-    } else {
-        log_file("进程结束");
     }
 }
