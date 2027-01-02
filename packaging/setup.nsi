@@ -259,7 +259,11 @@ FunctionEnd
 
 Function ConfirmInstallDirectory
  StrCmp $InstallDirConfirmed 1 done
+ StrCpy $R7 "before-normalize"
+ Call WriteInstallerTrace
  GetFullPathName $INSTDIR "$INSTDIR"
+ StrCpy $R7 "after-normalize"
+ Call WriteInstallerTrace
  ; Normalize a trailing separator so registry paths compare consistently.
  StrCpy $R4 $INSTDIR 1 -1
  StrCmp $R4 "\" 0 path_normalized
@@ -269,10 +273,14 @@ Function ConfirmInstallDirectory
  ${EndIf}
  path_normalized:
  Call ReadNativeInstall
+ StrCpy $R7 "after-read-native"
+ Call WriteInstallerTrace
  StrCpy $LegacyUninstaller ""
  ${If} $INSTDIR != $NativeDir
   StrCpy $R6 $INSTDIR
   Call FindLegacyInstall
+  StrCpy $R7 "after-find-legacy"
+  Call WriteInstallerTrace
   ${If} $LegacyScope == "machine"
    MessageBox MB_ICONSTOP "所选目录里有为所有用户安装的 AutoDuty。请先在 Windows 的「已安装的应用」中卸载该版本，或选择其他目录。" /SD IDOK
    ${If} ${Silent}
@@ -306,6 +314,8 @@ Function ConfirmInstallDirectory
  target_checked:
 
  Call FindOtherInstalls
+ StrCpy $R7 "after-find-others"
+ Call WriteInstallerTrace
  StrCpy $R6 ""
  ${If} $DuplicateCount > 0
   StrCpy $R6 "以下目录仍有 AutoDuty。若要卸载这些副本，请先在 Windows 的「已安装的应用」中处理。$DuplicateText$\r$\n$\r$\n"
