@@ -341,6 +341,7 @@ Function EnsureAutoDutyClosed
  System::Free $3
  System::Call 'kernel32::CloseHandle(p r2)'
  StrCpy $0 "AutoDuty 仍在运行。请保存编辑，再从任务栏右下角的托盘菜单选择「退出」。退出后，点击「重试」继续安装。"
+ StrCpy $9 2
  Goto ask_retry
  next_process:
  System::Call 'kernel32::Process32NextW(p r2, p r3) i.r4'
@@ -357,11 +358,12 @@ Function EnsureAutoDutyClosed
  close_failed:
  System::Call 'kernel32::CloseHandle(p r2)'
  check_failed:
+ StrCpy $9 4
  StrCpy $0 "无法检查 AutoDuty 是否在运行。请关闭程序，再点击「重试」。"
  ask_retry:
  MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "$0" /SD IDCANCEL IDRETRY retry
  ${If} ${Silent}
-  SetErrorLevel 2
+  SetErrorLevel $9
  ${EndIf}
  Abort
  done:

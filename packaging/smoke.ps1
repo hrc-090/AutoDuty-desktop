@@ -94,6 +94,11 @@ try {
     }
     Write-Host 'Silent installation correctly preserved an unregistered target.'
 
+    $remaining = @(Get-Process -Name AutoDuty -ErrorAction SilentlyContinue)
+    Write-Host "AutoDuty processes before custom install = $($remaining.Count)"
+    if ($remaining.Count -gt 0) {
+        Write-Host "Remaining AutoDuty PIDs = $(($remaining.Id -join ', '))"
+    }
     $installCheck = Start-Process $installer -ArgumentList $installArguments -Wait -PassThru
     if ($installCheck.ExitCode -ne 0) { throw "Custom-directory install failed with exit code $($installCheck.ExitCode)" }
     $installedExe = Join-Path $installDir 'AutoDuty.exe'
