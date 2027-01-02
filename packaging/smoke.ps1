@@ -16,12 +16,14 @@ $exe = (Resolve-Path 'release/AutoDuty.exe').Path
 $installer = (Resolve-Path 'release/AutoDuty-Setup-x64.exe').Path
 $oldAppData = $env:APPDATA
 $oldProcessTrace = $env:AUTODUTY_INSTALLER_TRACE_PID
+$oldPathTrace = $env:AUTODUTY_INSTALLER_TRACE_PATH
 $app = $again = $installCheck = $installed = $null
 $profileDir = Join-Path $root 'com.hrc090.autoduty'
 New-Item -ItemType Directory -Path $profileDir | Out-Null
 try {
     $env:APPDATA = $root
     $env:AUTODUTY_INSTALLER_TRACE_PID = '1'
+    $env:AUTODUTY_INSTALLER_TRACE_PATH = Join-Path $root 'installer-trace.txt'
     $app = Start-Process $exe -ArgumentList '--software' -PassThru
     $deadline = (Get-Date).AddSeconds(35)
     do {
@@ -129,6 +131,9 @@ try {
             if ($entries.Count) { $entries -join ', ' } else { '<empty directory>' }
         } else { '<directory missing>' }
         Write-Host "Custom install target after failure: $installDir ($targetState)."
+        if (Test-Path $env:AUTODUTY_INSTALLER_TRACE_PATH) {
+            Get-Content -Path $env:AUTODUTY_INSTALLER_TRACE_PATH | ForEach-Object { Write-Host "Installer trace: $_" }
+        }
         throw "Custom-directory install failed with exit code $installCode after retrying once the old process had exited"
     }
     $installedExe = Join-Path $installDir 'AutoDuty.exe'
@@ -145,6 +150,7 @@ try {
 } finally {
     $env:APPDATA = $oldAppData
     $env:AUTODUTY_INSTALLER_TRACE_PID = $oldProcessTrace
+    $env:AUTODUTY_INSTALLER_TRACE_PATH = $oldPathTrace
     foreach ($p in @($again, $app, $installCheck, $installed)) {
         if ($p -and !$p.HasExited) { $p.Kill(); $p.WaitForExit() }
     }

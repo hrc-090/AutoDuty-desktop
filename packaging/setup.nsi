@@ -467,7 +467,20 @@ Function un.RestoreProtocol
  SetRegView 32
 FunctionEnd
 
+Function WriteInstallerTrace
+ ReadEnvStr $R8 "AUTODUTY_INSTALLER_TRACE_PATH"
+ StrCmp $R8 "" done
+ System::Call 'kernel32::GetLastError() i.r6'
+ FileOpen $R9 "$R8" a
+ IfErrors done
+ FileWrite $R9 "stage=$R7 path=$INSTDIR legacy=$LegacyDir duplicates=$DuplicateCount win32=$6$\r$\n"
+ FileClose $R9
+ done:
+FunctionEnd
+
 !macro ReportInstallWriteError CODE
+ StrCpy $R7 ${CODE}
+ Call WriteInstallerTrace
  MessageBox MB_ICONSTOP "无法写入安装目录。请退出正在运行的 AutoDuty，确认有目录写入权限后重试。" /SD IDOK
  ${If} ${Silent}
   SetErrorLevel ${CODE}
@@ -477,6 +490,8 @@ FunctionEnd
 
 Section
  Call ConfirmInstallDirectory
+ StrCpy $R7 0
+ Call WriteInstallerTrace
  Call EnsureAutoDutyClosed
  ${If} $LegacyUninstaller != ""
   ClearErrors
