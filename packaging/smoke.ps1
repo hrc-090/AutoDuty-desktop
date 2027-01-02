@@ -20,6 +20,7 @@ using System.Runtime.InteropServices;
 public static class AutoDutySmoke {
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
@@ -28,16 +29,21 @@ public static class AutoDutySmoke {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
-    public static bool ExitFromTray(int processId) {
+    private static IntPtr FindOwnedWindow(int processId, string name, string title, bool visibleOnly) {
         IntPtr hwnd = IntPtr.Zero;
-        while ((hwnd = FindWindowEx(IntPtr.Zero, hwnd, "AutoDuty.Native.Tray", null)) != IntPtr.Zero) {
+        while ((hwnd = FindWindowEx(IntPtr.Zero, hwnd, name, title)) != IntPtr.Zero) {
             GetWindowThreadProcessId(hwnd, out uint owner);
-            if (owner == processId) {
-                // The same WM_COMMAND and menu ID that TrackPopupMenu posts on Exit.
-                return PostMessage(hwnd, 0x0111, (IntPtr)3, IntPtr.Zero);
-            }
+            if (owner == processId && (!visibleOnly || IsWindowVisible(hwnd))) return hwnd;
         }
-        return false;
+        return IntPtr.Zero;
+    }
+    public static bool HasVisibleMainWindow(int processId) {
+        return FindOwnedWindow(processId, null, "AutoDuty", true) != IntPtr.Zero;
+    }
+    public static bool ExitFromTray(int processId) {
+        IntPtr hwnd = FindOwnedWindow(processId, "AutoDuty.Native.Tray", null, false);
+        // The same WM_COMMAND and menu ID that TrackPopupMenu posts on Exit.
+        return hwnd != IntPtr.Zero && PostMessage(hwnd, 0x0111, (IntPtr)3, IntPtr.Zero);
     }
 }
 '@
@@ -173,14 +179,23 @@ try {
         if ((Get-Date) -gt $deadline) { throw 'Installed application window did not appear' }
     } until ($installed.MainWindowTitle -eq 'AutoDuty' -and $installed.Responding)
     Write-Host 'Custom-directory installation and installed launch passed.'
+    # Process.MainWindowHandle can still refer to a cached HWND or a helper
+    # window. Check the actual window and any replacement created by winit.
+    $installedWindow = $installed.MainWindowHandle
+    if (![AutoDutySmoke]::HasVisibleMainWindow($installed.Id)) { throw 'No visible AutoDuty window before close' }
     if (!$installed.CloseMainWindow()) { throw 'Failed to request close to tray' }
     $deadline = (Get-Date).AddSeconds(5)
     do {
         Start-Sleep -Milliseconds 80
         $installed.Refresh()
         if ($installed.HasExited) { throw 'Closing the window unexpectedly exited the app' }
-        if ((Get-Date) -gt $deadline) { throw 'Installed window did not hide to tray' }
-    } until ($installed.MainWindowHandle -eq [IntPtr]::Zero)
+        if ((Get-Date) -gt $deadline) {
+            $positionSaved = Test-Path (Join-Path $profileDir 'window.json')
+            throw "Installed window did not hide to tray. Original HWND $installedWindow, current HWND $($installed.MainWindowHandle), saved position $positionSaved"
+        }
+    } until (![AutoDutySmoke]::IsWindowVisible($installedWindow) -and
+             ![AutoDutySmoke]::HasVisibleMainWindow($installed.Id))
+    Write-Host "Close to tray passed. Original HWND $installedWindow, process main HWND $($installed.MainWindowHandle)."
     Test-AutoDutyTrayExit $installed
     if (Test-Path (Join-Path $profileDir 'history.json')) { throw 'Exit unexpectedly sent a notification' }
 } finally {
