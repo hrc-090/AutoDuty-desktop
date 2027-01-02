@@ -259,11 +259,6 @@ FunctionEnd
 
 Function ConfirmInstallDirectory
  StrCmp $InstallDirConfirmed 1 done
- StrCpy $R7 "before-normalize"
- Call WriteInstallerTrace
- GetFullPathName $INSTDIR "$INSTDIR"
- StrCpy $R7 "after-normalize"
- Call WriteInstallerTrace
  ; Normalize a trailing separator so registry paths compare consistently.
  StrCpy $R4 $INSTDIR 1 -1
  StrCmp $R4 "\" 0 path_normalized
