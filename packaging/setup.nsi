@@ -231,6 +231,9 @@ FunctionEnd
 Function .onInit
  ${IfNot} ${RunningX64}
   MessageBox MB_ICONSTOP "AutoDuty 需要 64 位 Windows。" /SD IDOK
+  ${If} ${Silent}
+   SetErrorLevel 9
+  ${EndIf}
   Abort
  ${EndIf}
  SetShellVarContext current
@@ -272,10 +275,16 @@ Function ConfirmInstallDirectory
   Call FindLegacyInstall
   ${If} $LegacyScope == "machine"
    MessageBox MB_ICONSTOP "所选目录里有为所有用户安装的 AutoDuty。请先在 Windows 的「已安装的应用」中卸载该版本，或选择其他目录。" /SD IDOK
+   ${If} ${Silent}
+    SetErrorLevel 5
+   ${EndIf}
    Abort
   ${ElseIf} $LegacyDir != ""
   ${AndIf} $LegacyUninstaller == ""
    MessageBox MB_ICONSTOP "所选目录里有旧版 AutoDuty，但找不到它的卸载程序。请先卸载旧版，或选择其他目录。" /SD IDOK
+   ${If} ${Silent}
+    SetErrorLevel 6
+   ${EndIf}
    Abort
   ${EndIf}
  ${EndIf}
@@ -303,9 +312,15 @@ Function ConfirmInstallDirectory
  ${EndIf}
  ${If} $LegacyUninstaller != ""
   MessageBox MB_ICONEXCLAMATION|MB_YESNO|MB_DEFBUTTON2 "$R6将运行 AutoDuty $LegacyVersion 的卸载程序，然后在原目录安装新版。$\r$\n$INSTDIR$\r$\n$\r$\n要继续吗？" /SD IDYES IDYES confirmed
+  ${If} ${Silent}
+   SetErrorLevel 7
+  ${EndIf}
   Abort
  ${ElseIf} $DuplicateCount > 0
   MessageBox MB_ICONEXCLAMATION|MB_YESNO|MB_DEFBUTTON2 "$R6要继续安装到以下目录吗？$\r$\n$INSTDIR" /SD IDYES IDYES confirmed
+  ${If} ${Silent}
+   SetErrorLevel 8
+  ${EndIf}
   Abort
  ${EndIf}
  confirmed:
@@ -462,6 +477,9 @@ Section
   ${OrIf} $0 != 0
   ${OrIf} ${FileExists} "$LegacyDir\AutoDuty.exe"
    MessageBox MB_ICONSTOP "旧版卸载没有完成。请先退出并手动卸载旧版，再重新运行安装程序。" /SD IDOK
+   ${If} ${Silent}
+    SetErrorLevel 11
+   ${EndIf}
    Abort
   ${EndIf}
  ${EndIf}
@@ -473,6 +491,9 @@ Section
  WriteUninstaller "$INSTDIR\Uninstall.exe"
  ${If} ${Errors}
   MessageBox MB_ICONSTOP "无法写入安装目录。请退出正在运行的 AutoDuty，确认有目录写入权限后重试。" /SD IDOK
+  ${If} ${Silent}
+   SetErrorLevel 10
+  ${EndIf}
   Abort
  ${EndIf}
  ReadRegStr $0 HKCU "${NATIVE_KEY}" "DisplayIcon"
