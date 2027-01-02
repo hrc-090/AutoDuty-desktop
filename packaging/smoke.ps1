@@ -15,11 +15,13 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
 $exe = (Resolve-Path 'release/AutoDuty.exe').Path
 $installer = (Resolve-Path 'release/AutoDuty-Setup-x64.exe').Path
 $oldAppData = $env:APPDATA
+$oldProcessTrace = $env:AUTODUTY_INSTALLER_TRACE_PID
 $app = $again = $installCheck = $installed = $null
 $profileDir = Join-Path $root 'com.hrc090.autoduty'
 New-Item -ItemType Directory -Path $profileDir | Out-Null
 try {
     $env:APPDATA = $root
+    $env:AUTODUTY_INSTALLER_TRACE_PID = '1'
     $app = Start-Process $exe -ArgumentList '--software' -PassThru
     $deadline = (Get-Date).AddSeconds(35)
     do {
@@ -55,10 +57,10 @@ try {
     $installDir = Join-Path $root 'Custom AutoDuty Install'
     $installArguments = '/S /D=' + $installDir
     $installCheck = Start-Process $installer -ArgumentList $installArguments -Wait -PassThru
-    if ($installCheck.ExitCode -ne 2 -or (Test-Path (Join-Path $installDir 'AutoDuty.exe'))) {
+    if ($installCheck.ExitCode -ne (1000000 + $app.Id) -or (Test-Path (Join-Path $installDir 'AutoDuty.exe'))) {
         throw "The installer did not report a running AutoDuty process (exit code $($installCheck.ExitCode))"
     }
-    Write-Host 'Installer correctly stopped before replacing the running application.'
+    Write-Host "Installer correctly stopped before replacing running AutoDuty PID $($app.Id)."
 
     $app.Kill($true)
     $app.WaitForExit()
@@ -94,8 +96,8 @@ try {
     }
     Write-Host 'Silent installation correctly preserved an unregistered target.'
 
-    $installCode = 2
-    for ($attempt = 1; $attempt -le 6 -and $installCode -eq 2; $attempt++) {
+    $installCode = 1000001
+    for ($attempt = 1; $attempt -le 6 -and ($installCode -eq 2 -or $installCode -gt 1000000); $attempt++) {
         $remaining = @(Get-Process -Name AutoDuty -ErrorAction SilentlyContinue)
         Write-Host "Custom-install attempt $attempt starts with $($remaining.Count) AutoDuty process(es)."
         if ($remaining.Count -gt 0) {
@@ -104,7 +106,14 @@ try {
         }
         $installCheck = Start-Process $installer -ArgumentList $installArguments -Wait -PassThru
         $installCode = $installCheck.ExitCode
-        if ($installCode -eq 2) {
+        if ($installCode -gt 1000000) {
+            $matchedPid = $installCode - 1000000
+            $matchedProcess = Get-Process -Id $matchedPid -ErrorAction SilentlyContinue
+            Write-Host "Installer matched PID $matchedPid. PowerShell found it after the check: $([bool]$matchedProcess)."
+            if ($matchedProcess) {
+                Write-Host "Matched process session=$($matchedProcess.SessionId), path=$($matchedProcess.Path)."
+            }
+        } elseif ($installCode -eq 2) {
             $remaining = @(Get-Process -Name AutoDuty -ErrorAction SilentlyContinue)
             Write-Host "Installer reported a running process. Immediate process query returned $($remaining.Count)."
             if ($remaining.Count -gt 0) {
@@ -128,6 +137,7 @@ try {
     Write-Host 'Custom-directory installation and installed launch passed.'
 } finally {
     $env:APPDATA = $oldAppData
+    $env:AUTODUTY_INSTALLER_TRACE_PID = $oldProcessTrace
     foreach ($p in @($again, $app, $installCheck, $installed)) {
         if ($p -and !$p.HasExited) { $p.Kill(); $p.WaitForExit() }
     }

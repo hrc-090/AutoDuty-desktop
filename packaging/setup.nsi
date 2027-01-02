@@ -355,8 +355,14 @@ Function EnsureAutoDutyClosed
  process_is_running:
  System::Free $3
  System::Call 'kernel32::CloseHandle(p r2)'
+ StrCpy $7 $0
  StrCpy $0 "AutoDuty 仍在运行。请保存编辑，再从任务栏右下角的托盘菜单选择「退出」。退出后，点击「重试」继续安装。"
  StrCpy $9 2
+ ; CI can request the matched PID through the silent-install exit code.
+ ReadEnvStr $8 "AUTODUTY_INSTALLER_TRACE_PID"
+ StrCmp $8 "1" 0 process_status_ready
+ IntOp $9 $7 + 1000000
+ process_status_ready:
  Goto ask_retry
  next_process:
  System::Call 'kernel32::Process32NextW(p r2, p r3) i.r4'
